@@ -564,6 +564,34 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .ask-heart:active{transform:scale(.92)}
 @keyframes heartBeat{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.08)}}
 
+/* 同桌番茄钟 */
+.pomo-body{padding-top:4px}
+.pomo-hero{margin-bottom:12px;background:linear-gradient(155deg,var(--card),var(--pink))}
+.pomo-phase{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--sub)}
+.pomo-ring-wrap{display:flex;justify-content:center;padding:20px 0 16px}
+.pomo-ring{width:202px;height:202px;border-radius:50%;display:grid;place-items:center;padding:7px;transition:background .35s ease}
+.pomo-ring-inner{width:100%;height:100%;border-radius:50%;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line)}
+.pomo-time{font-size:48px;line-height:1.12;letter-spacing:.035em;font-variant-numeric:tabular-nums;font-family:var(--serif)}
+.pomo-controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.pomo-settings{display:flex;justify-content:center;gap:14px;margin-top:14px;font-size:11px;color:var(--sub)}
+.pomo-settings label{display:flex;align-items:center;gap:5px}
+.pomo-settings input{width:48px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:4px;text-align:center;font-size:12px;outline:none}
+.pomo-settings input:disabled{opacity:.6}
+.pomo-card{margin-bottom:12px}
+.pomo-title{display:flex;align-items:center;gap:7px;font-size:14px;font-family:var(--serif);margin-bottom:6px}
+.pomo-title .icon{color:var(--bow)}
+.pomo-select,.pomo-input,.pomo-task{display:block;width:100%;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;outline:none;font-size:13px;color:var(--text)}
+.pomo-select{margin-top:10px}
+.pomo-check{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--sub)}
+.pomo-check input{accent-color:var(--accent)}
+.pomo-goal{margin-top:10px}.pomo-goal .pomo-input{margin-top:4px}
+.pomo-words,.pomo-result{margin-top:10px;padding:12px;border-radius:13px;background:var(--pink);font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.pomo-task{margin-top:10px;min-height:86px;resize:vertical;line-height:1.6}
+.pomo-log{padding:8px 0;border-top:1px solid var(--line);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.pomo-log .tiny{margin-bottom:3px}
+.pomo-foot{padding:0 4px 18px}
+@media(max-width:360px){.pomo-ring{width:180px;height:180px}.pomo-time{font-size:42px}.pomo-settings{gap:8px}}
+
 /* 语音条 */
 .voice-bubble{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card);
   border-radius:16px 16px 16px 6px;padding:9px 13px;color:var(--text)}
@@ -571,6 +599,11 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .vb-wave{display:inline-flex;align-items:flex-end;gap:2px;height:16px}
 .vb-wave i{display:block;width:2.5px;border-radius:2px;background:currentColor;opacity:.55}
 .vb-dur{font-size:11px;color:var(--sub)}
+
+/* 番茄钟 */
+.focus-time{font-family:var(--serif);font-size:52px;letter-spacing:.04em;line-height:1.15;margin:8px 0 10px}
+.focus-bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden;margin:0 auto;max-width:220px}
+.focus-bar i{display:block;height:100%;background:var(--main);transition:width .4s}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -1125,7 +1158,7 @@ function blankState() {
     feed: [],
     evidence: [],
     desktop: {
-      pages: [['chat', 'chars', 'memory', 'workbench']],
+      pages: [['chat', 'chars', 'memory', 'workbench', 'pomodoro']],
       dock: ['life', 'shop', 'notes', 'dress', 'settings'],
       widgets: [
         { id: 'postcard', on: true }, { id: 'polaroid', on: true }, { id: 'music', on: true }
@@ -1145,6 +1178,7 @@ function blankState() {
     stickers: [],
     favs: [],
     apiTools: [],
+    focus: { task: '', workMin: 25, breakMin: 5, endAt: 0, running: false, mode: 'work', round: 0, doing: '', lines: [] },
     models: [],
     voice: {
       on: false, baseUrl: 'https://api.minimax.io', apiKey: '', groupId: '',
@@ -1164,7 +1198,7 @@ function blankState() {
     pomodoro: {
       focusMin: 25, breakMin: 5, mode: 'focus', running: false,
       endsAt: 0, remaining: 1500, goal: '', charId: '',
-      aiTalk: true, aiTask: '给我写一句专注结束后看的小纸条',
+      aiTalk: true, autoModelTalk: false, aiTask: '给我写一句专注结束后看的小纸条',
       aiResult: '', lastWords: '', checkpointed: false,
       sessionToken: '', log: []
     }
@@ -2212,6 +2246,7 @@ const APPS = [
   { id: 'memory', name: '记忆', icon: 'memory', route: 'memory' },
   { id: 'workbench', name: '工作台', icon: 'workbench', route: 'workbench' },
   { id: 'life', name: '生活', icon: 'life', route: 'life' },
+  { id: 'pomodoro', name: '同桌番茄钟', icon: 'clock', route: 'pomodoro' },
   { id: 'shop', name: '小铺', icon: 'shop', route: 'shop' },
   { id: 'notes', name: '纸条', icon: 'notes', route: 'notes' },
   { id: 'dress', name: '美化', icon: 'palette', route: 'dress' },
@@ -2404,6 +2439,30 @@ async function drawBoxByHim(char) {
   } catch (e) { }
   return null;
 }
+
+/* ================= 番茄钟 ================= */
+function focusRemain() {
+  const f = S.data.focus || {};
+  if (!f.running || !f.endAt) return 0;
+  return Math.max(0, f.endAt - now());
+}
+async function focusSay(char, kind) {
+  const f = S.data.focus || {};
+  const cfg = char ? modelFor(char) : null;
+  if (!cfg) return null;
+  const task = f.task || '手上的事';
+  const mins = kind === 'break' ? f.breakMin : f.workMin;
+  const system = '你是' + char.name + '，现在是她的番茄钟时间。她说要专注「' + task + '」，这一轮 ' + mins + ' 分钟。'
+    + '只输出 JSON，不要解释：{"doing":"你在旁边做什么，四到八个字","line":"对她说的一句话，二十字以内"}。'
+    + '不要说教，不要布置任务，不要问她进度，语气自然，像在旁边陪着。';
+  try {
+    const r = await callModel(cfg, { system, messages: [{ role: 'user', content: '现在开始。/现在过半了。/这一轮结束了。'.split('/')[['start','half','end'].indexOf(kind)] || '现在开始。' }] });
+    const j = parseJsonLoose(r && r.text);
+    if (j && j.line) return { doing: String(j.doing || '').slice(0, 16), line: String(j.line).slice(0, 60) };
+    const txt = String(r && r.text || '').trim().slice(0, 60);
+    return txt ? { doing: '', line: txt } : null;
+  } catch (e) { return null; }
+}
 /* ================= 基础组件 ================= */
 const SHEETS = {};
 function defineSheet(name, def) { SHEETS[name] = def; }
@@ -2594,11 +2653,11 @@ function registerBase(app) {
 S.frames = Vue.reactive({});
 const APP_TINT = {
   chat: '#FBEEF2', chars: '#F3EEF8', memory: '#EDF1F8', workbench: '#F8F1E7',
-  life: '#EDF4EF', shop: '#F9EFE9', notes: '#EFF1F8', dress: '#FBEDF1', settings: '#F2F1F3'
+  life: '#EDF4EF', pomodoro: '#F8ECE8', shop: '#F9EFE9', notes: '#EFF1F8', dress: '#FBEDF1', settings: '#F2F1F3'
 };
 const APP_TINT_DARK = {
   chat: '#33222B', chars: '#292333', memory: '#222A35', workbench: '#332B22',
-  life: '#223027', shop: '#332722', notes: '#252B38', dress: '#33242B', settings: '#262B33'
+  life: '#223027', pomodoro: '#362925', shop: '#332722', notes: '#252B38', dress: '#33242B', settings: '#262B33'
 };
 function appTint(id) {
   return (S.data.theme === 'deepsea' ? APP_TINT_DARK : APP_TINT)[id] || (S.data.theme === 'deepsea' ? '#262B33' : 'var(--pink)');
@@ -4312,6 +4371,7 @@ const PageChat = {
         <button class="di" @click="openDebug();drawer=false"><c-icon name="editBox" :size="16"/><span>提示词调试</span></button>
         <button class="di" @click="openVoiceSend();drawer=false"><c-icon name="speaker" :size="16"/><span>发条语音</span></button>
         <button class="di" @click="openFavs();drawer=false"><c-icon name="star" :size="16"/><span>收藏</span></button>
+        <button class="di" @click="nav('focus');drawer=false"><c-icon name="clock" :size="16"/><span>番茄钟</span></button>
         <button class="di" @click="shot();drawer=false"><c-icon name="camera" :size="16"/><span>导出长图</span></button>
       </div>
       <div class="tools">
@@ -6617,6 +6677,186 @@ defineSheet('together', {
     </div>
   </div>`
 });
+/* ================= 同桌番茄钟 ================= */
+let pomodoroBuddyTimer = null;
+function pomodoroStopBuddy() {
+  clearTimeout(pomodoroBuddyTimer); pomodoroBuddyTimer = null;
+  if (S.data.pomodoro) S.data.pomodoro.sessionToken = '';
+}
+function pomodoroAddLog(kind, text) {
+  const p = S.data.pomodoro;
+  p.log = p.log || [];
+  p.log.unshift({ id: uid('pomo'), kind, text: String(text || '').slice(0, 600), at: now() });
+  p.log = p.log.slice(0, 24);
+  touch();
+}
+function pomodoroPulse() {
+  const p = S.data.pomodoro;
+  if (!p || !p.running || !p.endsAt) return;
+  const left = Math.max(0, Math.ceil((p.endsAt - now()) / 1000));
+  p.remaining = left;
+  if (!left) {
+    p.running = false; p.endsAt = 0; p.checkpointed = false;
+    if (p.mode === 'focus') {
+      p.remaining = Math.max(1, Number(p.breakMin) || 5) * 60;
+      p.lastWords = '这一段专注完成啦。先把肩膀放松一点，休息也算认真照顾自己。';
+      pomodoroAddLog('完成', '专注结束，可以按自己的节奏休息。');
+      toast('这一段专注完成了，休息一下也很好。', 3000);
+    } else {
+      p.mode = 'focus'; p.remaining = Math.max(1, Number(p.focusMin) || 25) * 60;
+      p.lastWords = '休息时间结束啦。准备好了再开始，不着急。';
+      pomodoroAddLog('完成', '休息结束，下一段由你决定什么时候开始。');
+      toast('休息结束了，想继续时再开始。', 3000);
+    }
+    touch(); return;
+  }
+  if (p.mode === 'focus' && p.aiTalk !== false && !p.autoModelTalk) {
+    const elapsed = Math.max(0, (Number(p.focusMin) || 25) * 60 - left);
+    const due = Number(p.nextCheckpoint) || 300;
+    if (elapsed >= due) {
+      const words = ['我还在这儿陪你呢，已经走过一小段了。', '不用急着看终点，眼前这一点点就很好。', '你认真做自己的事，我也安安静静待在旁边。'];
+      p.lastWords = words[Math.floor(Math.random() * words.length)];
+      pomodoroAddLog('陪伴', p.lastWords);
+      p.nextCheckpoint = due + 600;
+    }
+  }
+}
+const PagePomodoro = {
+  data() { return { busyKind: '', tick: 0, characters: S.data.chars }; },
+  computed: {
+    p() { return S.data.pomodoro; },
+    chars() { return this.characters; },
+    buddy() { return charById(this.p.charId) || mainChar() || primaryOrFirst(); },
+    hasModel() { return !!modelFor(this.buddy); },
+    timeText() { this.tick; return fmtDur(this.p.running ? Math.max(0, Math.ceil((this.p.endsAt - now()) / 1000)) : this.p.remaining); },
+    progress() {
+      const total = (Number(this.p.mode === 'focus' ? this.p.focusMin : this.p.breakMin) || (this.p.mode === 'focus' ? 25 : 5)) * 60;
+      const left = this.p.running ? Math.max(0, Math.ceil((this.p.endsAt - now()) / 1000)) : this.p.remaining;
+      return clamp(Math.round((1 - left / Math.max(1, total)) * 100), 0, 100);
+    },
+    ringStyle() { return 'background:conic-gradient(var(--accent) ' + this.progress + '%,var(--line) ' + this.progress + '%)'; },
+    subtitle() { return this.p.mode === 'focus' ? (this.p.running ? '你做你的事，我在旁边' : '不用赶，按自己的速度来') : (this.p.running ? '让脑袋也歇一会儿' : '喝口水、看看窗外都可以'); }
+  },
+  mounted() { this._tick = setInterval(() => { this.tick++; pomodoroPulse(); }, 1000); },
+  beforeUnmount() { clearInterval(this._tick); },
+  methods: {
+    nav, toast, touch, askConfirm,
+    setMinutes() {
+      if (this.p.running) { toast('先暂停计时，再调整时长'); return; }
+      this.p.focusMin = clamp(Number(this.p.focusMin) || 25, 1, 120);
+      this.p.breakMin = clamp(Number(this.p.breakMin) || 5, 1, 60);
+      this.p.remaining = (this.p.mode === 'focus' ? this.p.focusMin : this.p.breakMin) * 60;
+      this.p.endsAt = 0; touch();
+    },
+    start() {
+      if (this.p.running) return;
+      this.setMinutes();
+      if (this.p.remaining <= 0) this.p.remaining = (this.p.mode === 'focus' ? this.p.focusMin : this.p.breakMin) * 60;
+      this.p.running = true; this.p.endsAt = now() + this.p.remaining * 1000;
+      if (this.p.mode === 'focus') {
+        this.p.nextCheckpoint = 300;
+        this.stopBuddy();
+        if (this.p.autoModelTalk && this.p.aiTalk && this.hasModel) {
+          const token = uid('pomo-session'); this.p.sessionToken = token;
+          this.scheduleBuddy(token, 300000);
+        }
+      }
+      touch();
+    },
+    pause() {
+      if (!this.p.running) return;
+      this.p.remaining = Math.max(0, Math.ceil((this.p.endsAt - now()) / 1000));
+      this.p.endsAt = 0; this.p.running = false; pomodoroStopBuddy(); touch();
+    },
+    reset() {
+      pomodoroStopBuddy();
+      this.p.running = false; this.p.endsAt = 0; this.p.mode = 'focus';
+      this.p.remaining = (Number(this.p.focusMin) || 25) * 60;
+      this.p.checkpointed = false; this.p.nextCheckpoint = 300;
+      this.p.lastWords = ''; touch(); toast('新的一段已经准备好');
+    },
+    beginBreak() {
+      pomodoroStopBuddy();
+      this.p.mode = 'break'; this.p.remaining = (Number(this.p.breakMin) || 5) * 60;
+      this.p.running = false; this.p.endsAt = 0; this.p.lastWords = '专注完成了。休息多久、怎么休息，都由你自己决定。';
+      touch();
+    },
+    beginFocus() {
+      this.stopBuddy();
+      this.p.mode = 'focus'; this.p.remaining = (Number(this.p.focusMin) || 25) * 60;
+      this.p.running = false; this.p.endsAt = 0; this.p.nextCheckpoint = 300;
+      touch();
+    },
+    async askBuddy(kind) {
+      const c = this.buddy, cfg = modelFor(c);
+      if (!c) { toast('先在「他」里建一个角色，再选他来陪你'); return; }
+      if (!cfg) { toast('先给这个角色绑定一个可用模型'); return; }
+      if (this.busyKind) return;
+      this.busyKind = kind;
+      const p = this.p;
+      const goal = String(p.goal || '').trim();
+      const task = kind === 'task' ? String(p.aiTask || '').trim() : '请给她一句自然、简短的专注鼓励。她正在做的事：' + (goal || '专注一会儿') + '。不要催促、不要盘问，也不要替她决定下一步。';
+      if (!task) { this.busyKind = ''; toast('先写下他要做的小事呀'); return; }
+      try {
+        const system = baseSystem(c) + '\n现在是你陪她一起专注的时段。保持角色自己的说话方式，简短自然，不要用列表，不要假装已经完成现实中的行动。';
+        const r = await callModel(cfg, { system, messages: [{ role: 'user', content: task + (goal ? '\n她这段想做：' + goal : '') }], tools: [] }, null);
+        const text = String(r.text || '').trim();
+        if (!text) throw new Error('他这次没有写出内容');
+        p.aiResult = text.slice(0, 1600); p.lastWords = text.slice(0, 300);
+        pomodoroAddLog(kind === 'task' ? '他的任务' : '他说', text);
+        toast(kind === 'task' ? '他的小任务完成啦' : '收到他的鼓励');
+      } catch (e) { toast('没连上模型：' + String(e.message || e).slice(0, 120)); }
+      finally { this.busyKind = ''; }
+    }
+  },
+  template: `<div class="page">
+    <c-page-head title="同桌番茄钟" sub="各自做事，也互相陪着"></c-page-head>
+    <div class="page-body pomo-body">
+      <div class="card pad pomo-hero">
+        <div class="pomo-phase"><c-icon :name="p.mode==='focus'?'clock':'sun'" :size="15"/><span>{{p.mode==='focus'?'专注时间':'休息时间'}}</span><span class="muted">· {{subtitle}}</span></div>
+        <div class="pomo-ring-wrap"><div class="pomo-ring" :style="ringStyle"><div class="pomo-ring-inner"><div class="pomo-time">{{timeText}}</div><div class="tiny muted">{{progress}}% · {{buddy ? buddy.name : '陪伴席位'}}</div></div></div></div>
+        <div class="pomo-controls">
+          <button v-if="!p.running" class="btn primary" @click="start"><c-icon name="play" :size="16"/>开始</button>
+          <button v-else class="btn primary" @click="pause"><c-icon name="pause" :size="16"/>暂停</button>
+          <button v-if="p.mode==='focus'" class="btn" @click="beginBreak">去休息</button>
+          <button v-else class="btn" @click="beginFocus">回到专注</button>
+          <button class="btn ghost" @click="reset">重置</button>
+        </div>
+        <div class="pomo-settings">
+          <label>专注 <input type="number" min="1" max="120" v-model.number="p.focusMin" @change="setMinutes" :disabled="p.running"> 分钟</label>
+          <label>休息 <input type="number" min="1" max="60" v-model.number="p.breakMin" @change="setMinutes" :disabled="p.running"> 分钟</label>
+        </div>
+      </div>
+      <div class="card pad pomo-card">
+        <div class="pomo-title"><c-icon name="heart" :size="17"/><span>今天的同桌</span></div>
+        <div class="hint">选一个角色；他会按自己的设定陪你。计时与自动鼓励都在本机运行。</div>
+        <select class="pomo-select" v-model="p.charId" @change="touch">
+          <option value="">自动选主伴侣</option><option v-for="c in chars" :key="c.id" :value="c.id">{{c.name}}</option>
+        </select>
+        <label class="pomo-check"><input type="checkbox" v-model="p.aiTalk" @change="touch">专注时每隔一会儿留一句本地鼓励</label>
+        <div class="pomo-goal"><label class="tiny muted" for="pomo-goal">我这段想做什么（可不填）</label><input id="pomo-goal" class="pomo-input" v-model="p.goal" maxlength="120" placeholder="比如：把这一页看完"></div>
+        <div v-if="p.lastWords" class="pomo-words">{{p.lastWords}}</div>
+        <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="btn small" :disabled="!!busyKind" @click="askBuddy('encouragement')">{{busyKind==='encouragement'?'正在写…':'让他给我一句鼓励'}}</button>
+        </div>
+        <div v-if="!hasModel" class="tiny muted" style="margin-top:8px">要让他现场生成内容，需要先给角色配置模型；计时和本地鼓励不受影响。</div>
+      </div>
+      <div class="card pad pomo-card">
+        <div class="pomo-title"><c-icon name="editBox" :size="17"/><span>他的独立小任务</span></div>
+        <div class="hint">你专注时，他也可以用角色自己的口吻做点小事。点按钮才会调用已绑定的模型。</div>
+        <textarea class="pomo-task" v-model="p.aiTask" maxlength="500" placeholder="写一件他可以独立完成的小事，例如：整理一个小清单、写张鼓励纸条"></textarea>
+        <button class="btn block" style="margin-top:8px" :disabled="!!busyKind || !hasModel" @click="askBuddy('task')">{{busyKind==='task'?'他正在做这件事…':'让他开始做这件事'}}</button>
+        <div v-if="p.aiResult" class="pomo-result"><div class="tiny muted" style="margin-bottom:5px">他的结果</div>{{p.aiResult}}</div>
+      </div>
+      <div v-if="p.log && p.log.length" class="card pad pomo-card">
+        <div class="pomo-title"><c-icon name="notes" :size="17"/><span>同桌留下的话</span></div>
+        <div v-for="item in p.log.slice(0,6)" :key="item.id" class="pomo-log"><div class="tiny muted">{{item.kind}} · {{fmtClock(item.at)}}</div><div>{{item.text}}</div></div>
+      </div>
+      <div class="hint pomo-foot">计时按结束时刻计算，离开页面或刷新后也会接着走。模型只在你点「让他做 / 给我鼓励」时调用。</div>
+    </div>
+  </div>`
+};
+
 /* ================= 生活 / 小铺 / 纸条 / 美化 / 设置 / 首次 ================= */
 const PageLife = {
   computed: {
@@ -6633,6 +6873,11 @@ const PageLife = {
     },
     voiceCount() { return (S.data.voices || []).length; },
     favCount() { return (S.data.favs || []).length; },
+    focusHint() {
+      const f = S.data.focus || {};
+      if (f.running) return '还剩 ' + Math.max(1, Math.ceil(focusRemain() / 60000)) + ' 分钟';
+      return '和他一起专注一会儿';
+    },
     diaryHint() {
       const c = this.primary; if (!c) return '空的';
       return diaryOf(c.id, dayKey(new Date())) ? '今天写了' : '今天还没写';
@@ -6668,6 +6913,7 @@ const PageLife = {
     openDiary() { openSheet('diaryBox', {}); },
     openBox() { openSheet('moodBox', {}); },
     openFavs() { openSheet('favList', {}); },
+    openFocus() { nav('focus'); },
     openVoices() { openSheet('voiceBox', {}); },
     replay() {
       const r = memoryReplay();
@@ -6727,6 +6973,12 @@ const PageLife = {
           <div class="tiny" style="margin-top:4px">收藏</div>
           <div class="tiny muted">{{favCount ? favCount + ' 条' : '空的'}}</div>
         </div>
+      </div>
+
+      <div class="card pad" style="margin:8px 0 4px;display:flex;align-items:center;gap:10px;cursor:pointer" @click="openFocus">
+        <c-icon name="clock" :size="18" :sw="1.3"/>
+        <div class="grow"><div style="font-size:13px">番茄钟</div><div class="tiny muted">{{focusHint}}</div></div>
+        <c-icon name="chevR" :size="15" class="muted"/>
       </div>
 
       <div v-if="!primary" class="empty">
@@ -8199,6 +8451,129 @@ defineSheet('apiToolEdit', {
     <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">保存</button></div>
   </div>`
 });
+
+/* ---------- 番茄钟 ---------- */
+const PageFocus = {
+  data() { return { tick: 0, busy: false, taskDraft: '' }; },
+  computed: {
+    f() { return S.data.focus; },
+    char() { return mainChar(); },
+    remain() { return Math.floor(focusRemain() / 1000); },
+    mm() { return String(Math.floor(this.remain / 60)).padStart(2, '0'); },
+    ss() { return String(this.remain % 60).padStart(2, '0'); },
+    total() { return (this.f.mode === 'break' ? this.f.breakMin : this.f.workMin) * 60; },
+    pct() { return this.total ? Math.min(100, Math.max(0, 100 - this.remain / this.total * 100)) : 0; },
+    lines() { return (this.f.lines || []).slice(-6); }
+  },
+  mounted() {
+    this.taskDraft = this.f.task || '';
+    this._t = setInterval(() => { this.tick++; this.check(); }, 1000);
+    this.check();
+  },
+  beforeUnmount() { clearInterval(this._t); },
+  methods: {
+    touch, nav, toast, goBack, fmtRel,
+    check() {
+      if (!this.f.running) return;
+      if (focusRemain() > 0) {
+        if (!this.f.saidHalf && this.remain < this.total / 2) { this.f.saidHalf = true; this.say('half'); }
+        return;
+      }
+      this.finish();
+    },
+    async say(kind) {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        const r = await focusSay(this.char, kind);
+        if (r) {
+          if (r.doing) this.f.doing = r.doing;
+          if (r.line) this.f.lines = (this.f.lines || []).concat([{ at: now(), kind, text: r.line }]);
+          touch();
+        }
+      } finally { this.busy = false; }
+    },
+    async start() {
+      const f = this.f;
+      f.task = this.taskDraft.trim();
+      f.mode = 'work'; f.saidHalf = false;
+      f.endAt = now() + f.workMin * 60000;
+      f.running = true;
+      f.lines = [];
+      touch();
+      this.say('start');
+    },
+    pause() { const r = focusRemain(); this.f.running = false; this.f.pausedLeft = r; touch(); },
+    resume() {
+      const left = this.f.pausedLeft || this.f.workMin * 60000;
+      this.f.endAt = now() + left; this.f.running = true; touch();
+    },
+    async finish() {
+      const f = this.f;
+      f.running = false;
+      if (f.mode === 'work') {
+        f.round = (f.round || 0) + 1;
+        this.say('end');
+        f.mode = 'break';
+        f.endAt = now() + f.breakMin * 60000;
+        f.running = true;
+        toast('这一轮结束了，歇 ' + f.breakMin + ' 分钟');
+      } else {
+        f.mode = 'work';
+        f.endAt = 0;
+        toast('歇完了，想继续就再点开始');
+      }
+      touch();
+    },
+    stop() {
+      const f = this.f;
+      f.running = false; f.endAt = 0; f.mode = 'work';
+      touch(); toast('停了，随时可以再开');
+    },
+    setMin(k, e) {
+      const v = parseInt(e.target.value, 10);
+      if (isNaN(v)) return;
+      S.data.focus[k] = Math.min(120, Math.max(1, v)); touch();
+    }
+  },
+  template: `<div class="page">
+    <c-page-head title="番茄钟" :sub="char ? ('和 ' + char.name + ' 一起专注') : '一起专注'"></c-page-head>
+    <div class="page-body">
+      <div class="card pad" style="text-align:center;padding:22px 16px">
+        <div class="tiny muted">{{f.mode === 'break' ? '休息中' : '专注中'}}{{f.round ? ' · 第 ' + f.round + ' 轮' : ''}}</div>
+        <div class="focus-time">{{mm}}:{{ss}}</div>
+        <div class="focus-bar"><i :style="'width:' + pct + '%'"></i></div>
+        <div class="tiny muted" style="margin-top:8px" v-if="f.doing">{{f.doing}}</div>
+      </div>
+
+      <div class="field" style="margin-top:14px"><span class="label">这一轮做什么</span>
+        <input class="inp" v-model="taskDraft" :disabled="f.running" placeholder="比如：数学卷子第三章"></div>
+
+      <div class="row" style="gap:8px;margin-top:10px">
+        <div class="field grow"><span class="label">专注（分钟）</span>
+          <input class="inp" type="number" :value="f.workMin" @change="setMin('workMin', $event)" style="text-align:center"></div>
+        <div class="field grow"><span class="label">休息（分钟）</span>
+          <input class="inp" type="number" :value="f.breakMin" @change="setMin('breakMin', $event)" style="text-align:center"></div>
+      </div>
+
+      <div class="row" style="gap:8px;margin-top:14px">
+        <button v-if="!f.running" class="btn primary grow" @click="f.endAt ? resume() : start()">{{f.endAt ? '继续' : '开始'}}</button>
+        <template v-else>
+          <button class="btn grow" @click="pause">暂停</button>
+          <button class="btn grow ghost" @click="stop">结束</button>
+        </template>
+      </div>
+
+      <div v-if="lines.length" style="margin-top:18px">
+        <div class="hint" style="margin-bottom:8px">他递过来的话</div>
+        <div v-for="(l,i) in lines" :key="i" class="card pad" style="padding:10px 13px;margin-bottom:8px;font-size:13px">
+          {{l.text}}<div class="tiny muted" style="margin-top:4px">{{fmtRel(l.at)}}</div>
+        </div>
+      </div>
+      <div v-else class="hint" style="margin-top:16px">开始之后，他会在旁边说几句。他也会给自己找点事做。</div>
+    </div>
+  </div>`
+};
 /* ================= 根组件 ================= */
 const PAGE_MAP = {
   desktop: PageDesktop,
@@ -8209,13 +8584,15 @@ const PAGE_MAP = {
   memory: PageMemory,
   workbench: PageWorkbench,
   life: PageLife,
+  pomodoro: PagePomodoro,
   shop: PageShop,
   notes: PageNotes,
   dress: PageDress,
   settings: PageSettings,
   debug: PageDebug,
   setup: PageSetup,
-  search: PageSearch
+  search: PageSearch,
+  focus: PageFocus
 };
 
 const App = {
@@ -8338,6 +8715,7 @@ function mountApp() {
   app.component('page-debug', PageDebug);
   app.component('page-setup', PageSetup);
   app.component('page-search', PageSearch);
+  app.component('page-focus', PageFocus);
   app.component('together-fab', TogetherFab);
   app.mount('#app');
   window.__XIAOSHOUJI = { S, DB, saveNow };
