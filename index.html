@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#F9F7FA">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="我们之间的爱">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>我们之间的爱</title>
 <style>
 /* ============ 小手机 · 蕾丝蝴蝶结 ============ */
@@ -1920,8 +1925,14 @@ async function runTool(name, args, ctx) {
       } else {
         S.data.wb.files.unshift({ id: uid('f'), name: nm, blobId: id, type: 'text/plain', size: blob.size, source: '他写的', charId: ctx.char && ctx.char.id || '', at: now() });
       }
+      if (ctx.node) {
+        const v = ctx.node.variants[ctx.node.vi || 0];
+        if (v) {
+          v.attachments = (v.attachments || []).concat([{ blobId: id, name: nm, type: 'text/plain', size: blob.size }]);
+        }
+      }
       touch();
-      result = '已写入工作台文件：' + nm + '（' + text.length + ' 字）';
+      result = '已写入工作台文件：' + nm + '（' + text.length + ' 字），已经放在这条回复里';
     } else if (name === 'file_read') {
       const f = S.data.wb.files.find(x => x.name === args.name || x.id === args.name);
       if (!f) result = '没有找到这个文件：' + args.name;
