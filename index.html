@@ -2269,6 +2269,59 @@ async function writeDiaryNow(char) {
     touch();
   }
 }
+
+/* ================= 让他写：胶囊的信 / 盲盒里的东西 ================= */
+function recentTalkText(charId, n) {
+  const wins = S.data.windows.filter(w => w.charId === charId && !w.closed);
+  const rows = [];
+  wins.forEach(w => pathOf(w).forEach(nd => {
+    if (nd.role !== 'assistant' && nd.role !== 'user') return;
+    const v = (nd.variants || [])[nd.vi || 0] || {};
+    const t = (nd.role === 'assistant' ? stripThink(v.text || '') : (v.text || '')).replace(/\s+/g, ' ').trim();
+    if (t) rows.push({ at: nd.at, t: t.slice(0, 140), role: nd.role });
+  }));
+  rows.sort((a, b) => a.at - b.at);
+  return rows.slice(-n).map(r => (r.role === 'assistant' ? '我：' : '她：') + r.t).join('\n');
+}
+function parseJsonLoose(txt) {
+  const s = String(txt || '').replace(/```json/gi, '').replace(/```/g, '');
+  const i = s.indexOf('{'), j = s.lastIndexOf('}');
+  if (i < 0 || j <= i) return null;
+  try { return JSON.parse(s.slice(i, j + 1)); } catch (e) { return null; }
+}
+async function writeCapsuleByHim(char, openAt, hint, title) {
+  const cfg = modelFor(char);
+  if (!cfg) { toast('先在设置里配一个模型'); return null; }
+  const talk = recentTalkText(char.id, 24);
+  if (!talk) { toast('你们还没说过话，他没什么可写的'); return null; }
+  const name = S.data.user.name || '她';
+  const system = '你是' + char.name + '，正在写一封要封起来的信。'
+    + (char.speechHabit ? '语言习惯：' + char.speechHabit + '。' : '')
+    + '这封信会锁到 ' + openAt + '，那天' + name + '才能打开。用第一人称写给她，'
+    + (hint ? '她想让你写的是：' + hint + '。' : '')
+    + '写具体的细节和此刻想说、平时却说不出口的话。不要说教，不要总结近况，不加标题、不加署名、不写日期。中文，150 到 350 字。';
+  const r = await callModel(cfg, { system, messages: [{ role: 'user', content: '今天是 ' + dayKey(new Date()) + '。\n最近说过的话：\n' + talk + '\n\n写这封信。' }] });
+  const body = String(r && r.text || '').trim();
+  if (!body) { toast('他没写出来，过会儿再试'); return null; }
+  const rec = { id: uid('cp'), title: (title || '').trim() || ('给 ' + openAt + ' 的你'), body, openAt, at: now(), by: 'him' };
+  S.data.capsules.unshift(rec);
+  touch();
+  return rec;
+}
+async function drawBoxByHim(char) {
+  const cfg = modelFor(char);
+  if (!cfg) return null;
+  const talk = recentTalkText(char.id, 30);
+  const system = '你是' + char.name + '。从今天和她说过的话里挑一件很小的事，放进一个小盒子。'
+    + '只输出 JSON，不要任何解释和 markdown：{"title":"四到六个字","text":"一到两句，不超过六十个字"}。'
+    + '要具体、要小，像你随口说出口的一句，不要抒情总结。';
+  try {
+    const r = await callModel(cfg, { system, messages: [{ role: 'user', content: '今天的对话：\n' + (talk || '（今天没说什么）') + '\n\n给盒子放一样东西。' }] });
+    const j = parseJsonLoose(r && r.text);
+    if (j && j.text) return { title: String(j.title || '今天的小事').slice(0, 12), text: String(j.text).slice(0, 200) };
+  } catch (e) { }
+  return null;
+}
 /* ================= 基础组件 ================= */
 const SHEETS = {};
 function defineSheet(name, def) { SHEETS[name] = def; }
@@ -7308,13 +7361,17 @@ defineSheet('capsuleList', {
   computed: { list() { return S.data.capsules || []; } },
   methods: {
     closeSheet, capsuleDays, capsuleReady, openSheet,
-    write() { openSheet('capsuleEdit', { isNew: true }); },
+    write() { openSheet('capsuleNew', {}); },
+    myself() { openSheet('capsuleEdit', { isNew: true }); },
     open(c) { openSheet('capsuleRead', { id: c.id }); }
   },
   template: `<div>
     <c-sheet-head title="时间胶囊"></c-sheet-head>
     <div class="sh-body">
-      <div class="hint" style="margin-bottom:10px">写的时候封着，到期那天才能打开。</div>
+      <div class="row" style="margin-bottom:10px">
+        <span class="hint grow">写的时候封着，到期那天才能打开。</span>
+        <button class="btn small ghost" @click="myself">自己写</button>
+      </div>
       <div v-if="!list.length" class="empty"><div>还没有封过东西。</div></div>
       <div v-for="c in list" :key="c.id" class="mem-item" @click="open(c)" style="cursor:pointer">
         <div class="grow">
@@ -7327,7 +7384,10 @@ defineSheet('capsuleList', {
         <c-icon name="chevR" :size="14" class="muted"/>
       </div>
     </div>
-    <div class="sh-foot"><button class="btn grow" @click="closeSheet">关掉</button><button class="btn primary grow" @click="write">写一封</button></div>
+    <div class="sh-foot">
+      <button class="btn grow" @click="closeSheet">关掉</button>
+      <button class="btn primary grow" @click="write">让他写</button>
+    </div>
   </div>`
 });
 
@@ -7593,12 +7653,19 @@ defineSheet('moodBox', {
       if (b.date === this.todayKey && b.text) { this.cur = b; return; }
       this.busy = true;
       try {
-        const cur = this.draw();
+        let cur = null;
+        const c = mainChar();
+        if (c) {
+          try { cur = await drawBoxByHim(c); } catch (e) { cur = null; }
+          if (cur) cur.kind = voiceReady() && Math.random() < 0.3 ? 'voice' : 'line';
+        }
+        if (!cur) cur = this.draw();
         cur.date = this.todayKey;
         cur.at = now();
         S.data.box = cur;
         touch();
         this.cur = cur;
+        if (cur.kind === 'voice') cur.say = cur.say || cur.text;
         if (cur.kind === 'voice' && cur.say) {
           this.voiceNote = '正在录…';
           await saveVoice(cur.say, (mainChar() || {}).id || '');
@@ -7631,6 +7698,45 @@ defineSheet('moodBox', {
       <button class="btn grow" @click="closeSheet">收好</button>
       <button v-if="!cur" class="btn primary grow" @click="open" :disabled="busy">{{busy ? '开着…' : '开一下'}}</button>
       <button v-else-if="cur.kind==='voice'" class="btn primary grow" @click="openSheet('voiceBox', {})">去听</button>
+    </div>
+  </div>`
+});
+
+
+/* ---------- 让他写一封 ---------- */
+defineSheet('capsuleNew', {
+  props: { data: Object },
+  data() {
+    const d = new Date(); d.setDate(d.getDate() + 60);
+    return { openAt: dayKey(d), hint: '', title: '', busy: false };
+  },
+  computed: { char() { return mainChar(); } },
+  methods: {
+    closeSheet, openSheet, toast,
+    async generate() {
+      if (this.busy) return;
+      if (!this.openAt) { toast('挑一个打开的日子'); return; }
+      if (!this.char) { toast('先有一个他'); return; }
+      this.busy = true;
+      try {
+        const rec = await writeCapsuleByHim(this.char, this.openAt, this.hint.trim(), this.title.trim());
+        if (rec) { toast('封好了'); openSheet('capsuleList', {}); }
+      } finally { this.busy = false; }
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="让他写一封"></c-sheet-head>
+    <div class="sh-body">
+      <div class="field"><span class="label">哪天打开</span><input class="inp" type="date" v-model="openAt"></div>
+      <div class="field"><span class="label">名字（可空）</span><input class="inp" v-model="title" placeholder="不填就叫「给某天的你」"></div>
+      <div class="field"><span class="label">想让他写什么（可空）</span>
+        <textarea class="ta" v-model="hint" style="min-height:90px" placeholder="比如：写写你现在最想让我知道的事"></textarea>
+      </div>
+      <div class="hint">他会照你们最近说过的话写，写完就封起来，到日子才给你看。</div>
+    </div>
+    <div class="sh-foot">
+      <button class="btn grow" @click="closeSheet">算了</button>
+      <button class="btn primary grow" @click="generate" :disabled="busy">{{busy ? '他正在写…' : '封起来'}}</button>
     </div>
   </div>`
 });
