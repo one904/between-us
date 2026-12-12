@@ -1139,7 +1139,7 @@ function blankState() {
       model: 'speech-02-hd', voiceId: '', speed: 1, vol: 1, pitch: 0, auto: false
     },
     prefs: {
-      narratage: false, thinkCollapsed: true, timeAware: false, autoReply: false,
+      narratage: false, thinkCollapsed: true, timeAware: false, autoReply: false, proactiveGap: 45,
       delayMin: 3, delayMax: 10, fontSize: 15, bubble: 'lace',
       statusbar: true, showWidgets: true, saveTip: true
     },
@@ -4935,6 +4935,43 @@ defineSheet('stickerBatch', {
     <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">加进去</button></div>
   </div>`
 });
+
+/* ---------- 他会自己找你 ---------- */
+function proactiveSweep() {
+  try {
+    if (!S.ready || S.route.name === 'setup') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const hour = new Date().getHours();
+    if (hour >= 2 && hour < 8) return;              // 后半夜不吵她
+    if (Object.keys(S.typingAt || {}).length) return; // 正在写就别插话
+    const gapMs = Math.max(10, Number(S.data.prefs.proactiveGap || 45)) * 60000;
+    const t = now();
+    const cands = [];
+    S.data.windows.filter(w => !w.closed).forEach(w => {
+      const c = charById(w.charId);
+      if (!c || !(c.room && c.room.proactive)) return;
+      if (!modelFor(c)) return;
+      const path = pathOf(w);
+      const last = path[path.length - 1];
+      if (!last || last.role !== 'assistant') return;
+      const gap = t - (last.at || 0);
+      if (gap < gapMs) return;
+      if (w.proactiveAt && t - w.proactiveAt < gapMs * 2) return;
+      cands.push({ w, c, gap });
+    });
+    if (!cands.length) return;
+    const pick = cands[Math.floor(Math.random() * cands.length)];
+    const p = Math.min(0.55, pick.gap / (5 * 3600000));
+    if (Math.random() > p) return;
+    pick.w.proactiveAt = now();
+    pick.w.injections = (pick.w.injections || []).concat([{
+      text: '（这扇窗安静了很久。你可以主动发一条很短的消息，像真的想起她那样，一句话就够；不要问“在吗”，不要解释自己是 AI，不要连着追问。）',
+      at: now()
+    }]);
+    touch();
+    scheduleReply(pick.w, { fast: true });
+  } catch (e) { console.warn('主动消息', e); }
+}
 /* ================= 他 / 设定集 ================= */
 function blankChar() {
   return {
@@ -6949,7 +6986,12 @@ const PageSettings = {
       const v = parseInt(e.target.value, 10); if (isNaN(v)) return;
       S.data.prefs.delayMax = clamp(v, S.data.prefs.delayMin + 1, 60); touch();
     },
-    setFontSize(e) { S.data.prefs.fontSize = clamp(parseInt(e.target.value, 10) || 15, 13, 20); touch(); }
+    setFontSize(e) { S.data.prefs.fontSize = clamp(parseInt(e.target.value, 10) || 15, 13, 20); touch(); },
+    setProactiveGap(e) {
+      const v = parseInt(e.target.value, 10);
+      S.data.prefs.proactiveGap = isNaN(v) ? 45 : clamp(v, 10, 600);
+      touch(); toast('安静 ' + S.data.prefs.proactiveGap + ' 分钟后他会来找你');
+    }
   },
   template: `<div class="page">
     <c-page-head title="设置" sub="本地优先 · 无账号 · 无云同步"></c-page-head>
@@ -6997,6 +7039,9 @@ const PageSettings = {
           <c-switch :model-value="prefs.thinkCollapsed" @update:model-value="v=>{prefs.thinkCollapsed=v;touch()}"></c-switch></div>
         <div class="channel-row"><div class="grow"><div class="tt">时间感知</div><div class="dd">把真实日期和时间给最近上下文</div></div>
           <c-switch :model-value="prefs.timeAware" @update:model-value="v=>{prefs.timeAware=v;touch()}"></c-switch></div>
+        <div class="field"><span class="label">他会自己找你：安静超过 {{prefs.proactiveGap}} 分钟</span>
+          <input class="inp" type="number" :value="prefs.proactiveGap" @change="setProactiveGap" style="width:90px;text-align:center">
+          <div class="hint">还要在他 · 房间设置里打开「允许他主动发消息」。后半夜两点到八点他不吵你。</div></div>
         <div class="channel-row"><div class="grow"><div class="tt">发完自动让他回</div><div class="dd">关掉时，要说的话发完，再点「让他回」</div></div>
           <c-switch :model-value="prefs.autoReply" @update:model-value="v=>{prefs.autoReply=v;touch()}"></c-switch></div>
         <div class="channel-row"><div class="grow"><div class="tt">状态栏</div></div>
@@ -7784,12 +7829,14 @@ const App = {
       this.applyDress();
       this.syncMedia();
     });
+    this._proactiveTick = setInterval(() => { proactiveSweep(); }, 240000);
+    setTimeout(() => { proactiveSweep(); }, 25000);
     this._themeWatch = setInterval(() => {
       if (document.body.getAttribute('data-theme') !== (S.data.theme || 'lace')) applyTheme();
     }, 800);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.applyDress(); });
   },
-  beforeUnmount() { clearInterval(this._themeWatch); },
+  beforeUnmount() { clearInterval(this._themeWatch); clearInterval(this._proactiveTick); },
   watch: {
     routeName() { this.applyDress(); this.syncMedia(); },
     routeKey() { this.applyDress(); this.syncMedia(); }
