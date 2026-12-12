@@ -8916,7 +8916,8 @@ defineSheet('shortLinkHelp', {
   template: `<div>
     <c-sheet-head title="还差一步"></c-sheet-head>
     <div class="sh-body">
-      <div class="hint" style="margin-bottom:12px">网易云的短链接，浏览器里读不出歌曲编号。点下面的按钮打开它，地址里会有 <b>id=1234567</b> 这样一串数字，把那串数字复制回来。</div>
+      <div class="hint" style="margin-bottom:12px">网易云的短链接，浏览器里读不出歌曲编号。点下面的按钮用<b>浏览器</b>打开它（别让它跳进 App），地址栏里会有 <b>id=1234567</b> 这样一串数字，复制回来就行。</div>
+      <div class="hint" style="margin-bottom:12px">实在找不到，也可以把这条分享链接发给我，我查出来给你。</div>
       <button class="btn block" @click="open">去网易云打开这首</button>
       <div class="field" style="margin-top:14px"><span class="label">歌曲 ID</span>
         <input class="inp" v-model="id" placeholder="比如 1987654321"></div>
