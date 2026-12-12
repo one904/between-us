@@ -545,6 +545,10 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .st-del{position:absolute;top:2px;right:2px;width:16px;height:16px;border-radius:50%;border:0;
   background:rgba(0,0,0,.45);color:#fff;display:flex;align-items:center;justify-content:center;padding:0}
 .sticker-img{max-width:132px;max-height:132px;border-radius:12px;display:block}
+
+.file-pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);
+  font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -3747,6 +3751,7 @@ const ChatMsg = {
     fmtClock, imgOf, fmtRel, openSheet, switchVariant, viewImage, textOfNode, nodePlainText,
     stSrc(st) { return st && (st.kind === 'url' ? st.url : imgOf(st.blobId)); },
     openSticker(st) { const src = this.stSrc(st); if (src) S.viewer = src; },
+    openFile(a) { if (a && a.blobId) openSheet('attachView', { blobId: a.blobId, name: a.name, type: a.type }); },
     speak, stopSpeak, voiceReady,
     speakIt() {
       if (S.tts.playing === this.node.id) { stopSpeak(); return; }
@@ -3814,7 +3819,7 @@ const ChatMsg = {
           <template v-for="a in atts" :key="a.blobId">
             <img v-if="isImg(a)" :src="imgOf(a.blobId)" @click="viewImage(a.blobId)" alt=""
               style="max-width:170px;border-radius:12px;border:1px solid var(--line)">
-            <span v-else class="chip"><c-icon name="file" :size="12"/>{{a.name}}</span>
+            <span v-else class="chip" @click.stop="openFile(a)" style="cursor:pointer"><c-icon name="file" :size="12"/>{{a.name}}</span>
           </template>
         </div>
       </div>
@@ -3956,6 +3961,7 @@ const PageChat = {
     more() { openSheet('chatMore', { winId: this.winId, charId: this.charId }); },
     toggleDrawer() { this.drawer = !this.drawer; },
     openStickers() { openSheet('stickerPick', { winId: this.winId }); },
+    openFiles() { openSheet('filePick', { winId: this.winId }); },
     shot() { exportChatImage(this.win, this.char); },
     async attach() {
       const f = await pickFile('image/*,text/*,application/pdf,.doc,.docx,.md,.json');
@@ -4056,6 +4062,7 @@ const PageChat = {
         </button>
         <button class="di" @click="quoteHint();drawer=false"><c-icon name="quote" :size="16"/><span>引用一段话</span></button>
         <button class="di" @click="attach();drawer=false"><c-icon name="clip" :size="16"/><span>附件</span></button>
+        <button class="di" @click="openFiles();drawer=false"><c-icon name="file" :size="16"/><span>工作区文件</span></button>
         <button class="di" @click="openModelPick();drawer=false"><c-icon name="layers" :size="16"/><span>临时换模型</span></button>
         <button class="di" @click="openRoom();drawer=false"><c-icon name="palette" :size="16"/><span>房间设置</span></button>
         <button class="di" @click="openDebug();drawer=false"><c-icon name="editBox" :size="16"/><span>提示词调试</span></button>
@@ -4588,7 +4595,8 @@ defineSheet('stickerEdit', {
     <div class="sh-body">
       <div class="row" style="gap:8px;margin-bottom:12px">
         <button class="btn small grow" @click="addLocal"><c-icon name="image" :size="13"/>本地图片</button>
-        <button class="btn small grow" @click="openSheet('stickerAdd', {})"><c-icon name="link" :size="13"/>图床链接</button>
+        <button class="btn small grow" @click="openSheet('stickerAdd', {})"><c-icon name="link" :size="13"/>单条链接</button>
+        <button class="btn small grow" @click="openSheet('stickerBatch', {})"><c-icon name="layers" :size="13"/>批量</button>
       </div>
       <div v-if="!list.length" class="empty"><div>库还是空的。</div><div class="hint">表情包只是图，不会上传到任何服务器。</div></div>
       <div class="sticker-grid">
@@ -4624,6 +4632,150 @@ defineSheet('stickerAdd', {
       <div class="field"><span class="label">名字</span><input class="inp" v-model="name" placeholder="比如：得意"></div>
       <div class="field"><span class="label">图片链接</span><input class="inp" v-model="url" placeholder="https://图床/path/xx.png"></div>
       <div class="hint">名字是给小D看的；他发的时候按名字认。</div>
+    </div>
+    <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">加进去</button></div>
+  </div>`
+});
+
+/* ---------- 工作区文件 ---------- */
+defineSheet('filePick', {
+  props: { data: Object },
+  computed: {
+    files() { return (S.data.wb.files || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0)); },
+    win() { return windowOf(this.data.winId); }
+  },
+  methods: {
+    closeSheet, toast, fmtRel, bytes,
+    pick(f) {
+      const w = this.win;
+      if (!w) { toast('先打开一扇窗'); return; }
+      if (w._pendingFiles) { } // 占位
+      this.send(f);
+    },
+    send(f) {
+      const w = this.win;
+      if (!w) return;
+      pushUserNode(w, '［文件：' + f.name + '］', { attachments: [{ blobId: f.blobId, name: f.name, type: f.type || '', size: f.size || 0 }] });
+      closeSheet();
+      scheduleReply(w);
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="工作区文件"></c-sheet-head>
+    <div class="sh-body">
+      <div class="hint" style="margin-bottom:10px">点一下就把这个文件发给他，他也能读到其中的文字。</div>
+      <div v-if="!files.length" class="empty">
+        <div>工作台里还没有文件。</div>
+        <div class="hint">可以让他在聊天里写一个，或者去工作台上传。</div>
+      </div>
+      <div v-for="f in files" :key="f.id" class="mem-item" @click="pick(f)" style="cursor:pointer">
+        <div class="grow" style="min-width:0">
+          <div class="txt ellipsis">{{f.name}}</div>
+          <div class="row wrap" style="gap:6px;margin-top:4px">
+            <span class="src">{{f.source || '文件'}}</span>
+            <span v-if="f.size" class="src">{{bytes(f.size)}}</span>
+            <span class="src">{{fmtRel(f.at)}}</span>
+          </div>
+        </div>
+        <c-icon name="arrowR" :size="14" class="muted"/>
+      </div>
+    </div>
+    <div class="sh-foot"><button class="btn grow" @click="closeSheet">关掉</button></div>
+  </div>`
+});
+
+defineSheet('attachView', {
+  props: { data: Object },
+  data() { return { text: '', loading: true, isText: false }; },
+  computed: {
+    src() { return imgOf(this.data.blobId); },
+    isImage() { return /^image\//.test(this.data.type || ''); }
+  },
+  async mounted() {
+    try {
+      const rec = await DB.getBlob(this.data.blobId);
+      if (!rec) { this.loading = false; return; }
+      const t = rec.type || '';
+      const isTxt = /text|json|md|csv|javascript|xml|plain/i.test(t) || /\.(txt|md|json|js|css|html|py|sh|csv|log|yml|yaml|ts|mjs)$/i.test(this.data.name || '');
+      if (isTxt) { this.text = (await rec.blob.text()).slice(0, 20000); this.isText = true; }
+    } catch (e) { }
+    this.loading = false;
+  },
+  methods: {
+    closeSheet, toast,
+    download() {
+      const url = this.src; if (!url) { toast('文件丢了'); return; }
+      const a = document.createElement('a'); a.href = url; a.download = this.data.name || 'file';
+      document.body.appendChild(a); a.click(); a.remove();
+    },
+    copy() {
+      if (!this.text) return;
+      navigator.clipboard.writeText(this.text).then(() => toast('已复制')).catch(() => toast('复制失败'));
+    }
+  },
+  template: `<div>
+    <c-sheet-head :title="data.name || '文件'"></c-sheet-head>
+    <div class="sh-body">
+      <img v-if="isImage" :src="src" alt="" style="max-width:100%;border-radius:12px">
+      <div v-else-if="loading" class="hint">正在打开…</div>
+      <pre v-else-if="isText" class="file-pre">{{text}}</pre>
+      <div v-else class="empty"><div>这个文件没法直接看。</div><div class="hint">可以下载下来用别的应用打开。</div></div>
+    </div>
+    <div class="sh-foot">
+      <button class="btn grow ghost" @click="closeSheet">关掉</button>
+      <button v-if="isText" class="btn grow ghost" @click="copy">复制</button>
+      <button class="btn primary grow" @click="download">下载</button>
+    </div>
+  </div>`
+});
+
+/* ---------- 批量加表情 ---------- */
+defineSheet('stickerBatch', {
+  props: { data: Object },
+  data() { return { raw: '' }; },
+  methods: {
+    closeSheet, touch, toast,
+    parse() {
+      const out = [];
+      String(this.raw || '').split('\n').forEach(line => {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) return;
+        const m = t.match(/^(?:(.+?)[\s,，\t]+)?(https?:\/\/\S+)$/);
+        if (!m) return;
+        let name = (m[1] || '').trim();
+        const url = m[2].trim();
+        if (!name) {
+          const file = url.split('?')[0].split('/').pop() || 'sticker';
+          name = decodeURIComponent(file).replace(/\.[a-z0-9]+$/i, '').slice(0, 10) || 'sticker';
+        }
+        out.push({ name, url });
+      });
+      return out;
+    },
+    save() {
+      const rows = this.parse();
+      if (!rows.length) { toast('没认出链接，一行一个就行'); return; }
+      let added = 0;
+      const used = new Set((S.data.stickers || []).map(x => x.name));
+      rows.forEach(r => {
+        let name = r.name, n = 1;
+        while (used.has(name)) name = r.name + (++n);
+        used.add(name);
+        S.data.stickers.push({ id: uid('st'), name, kind: 'url', url: r.url, at: now() });
+        added++;
+      });
+      touch(); closeSheet();
+      toast('加了 ' + added + ' 个');
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="批量加表情"></c-sheet-head>
+    <div class="sh-body">
+      <div class="field"><span class="label">一行一个</span>
+        <textarea class="ta" v-model="raw" style="min-height:170px;font-size:12px"
+          placeholder="https://图床/a.png&#10;得意 https://图床/b.gif&#10;# 井号开头会被忽略"></textarea>
+      </div>
+      <div class="hint">只写链接也行，名字会自动取文件名。想自己起名就写「名字 空格 链接」。</div>
     </div>
     <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">加进去</button></div>
   </div>`
