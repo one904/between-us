@@ -4,4 +4,5 @@ shots/
 *.tgz
 *.png
 !icon-192.png
+!docs/*.png
 !icon-512.png
