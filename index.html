@@ -556,6 +556,13 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 
 .html-frame{width:100%;height:56vh;border:0;border-radius:14px;background:#fff;display:block}
+
+/* 让他回：一颗小爱心 */
+.ask-heart{width:26px;height:26px;border-radius:50%;border:1px solid var(--main);background:transparent;
+  color:var(--main);display:flex;align-items:center;justify-content:center;padding:0;
+  animation:heartBeat 2.4s ease-in-out infinite}
+.ask-heart:active{transform:scale(.92)}
+@keyframes heartBeat{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.08)}}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -3988,12 +3995,7 @@ const PageChat = {
     window.addEventListener('resize', this.onResize);
     this._scrollObserver = setInterval(() => { if (this.typing) this.scrollBottom(); }, 700);
     this._proactiveTimer = setTimeout(this.maybeProactive, 12000);
-    if (S.session.chatHintShown !== true && this.path.length) {
-      S.session.chatHintShown = true;
-      this._chatHint = setTimeout(() => {
-        if (S.route.name === 'chat') toast('长按气泡可以引用、编辑或重说', 2600);
-      }, 1400);
-    }
+
   },
   beforeUnmount() {
     window.removeEventListener('resize', this.onResize);
@@ -4065,7 +4067,6 @@ const PageChat = {
       const role = this.narrMode ? 'narr' : 'user';
       this.draft = ''; this.pendingAtts = []; this.narrMode = false; this.drawer = false;
       sendChat(this.win, text.trim(), { role, attachments: atts, quote });
-      if (!S.data.prefs.autoReply && role === 'user') toast('发好了，点「让他回」他才会答');
       this.$nextTick(this.scrollBottom);
     },
     onInput(e) {
@@ -4160,7 +4161,9 @@ const PageChat = {
         <span v-else class="chip on" style="margin-left:2px">旁白模式</span>
         <button v-if="quote" class="chip on" @click="clearQuote" style="margin-left:2px">引用中 <c-icon name="close" :size="10"/></button>
         <span style="margin-left:auto;display:flex;align-items:center;gap:6px">
-          <button v-if="canReply" class="btn small" @click="askReply">让他回</button>
+          <button v-if="canReply" class="ask-heart" @click="askReply" aria-label="让他回" title="让他回">
+            <c-icon name="heart" :size="15" :sw="1.6"/>
+          </button>
           <span class="tiny muted">{{charStatus(char).label}}</span>
         </span>
       </div>
