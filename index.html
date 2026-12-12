@@ -1160,7 +1160,14 @@ function blankState() {
     polaroidImg: '',
     postcard: { bgId: '', mode: 'single' },
     music: { title: '', artist: '', duration: 214, played: 0, by: 'him' },
-    notesRead: {}
+    notesRead: {},
+    pomodoro: {
+      focusMin: 25, breakMin: 5, mode: 'focus', running: false,
+      endsAt: 0, remaining: 1500, goal: '', charId: '',
+      aiTalk: true, aiTask: '给我写一句专注结束后看的小纸条',
+      aiResult: '', lastWords: '', checkpointed: false,
+      sessionToken: '', log: []
+    }
   };
 }
 
@@ -1255,7 +1262,7 @@ const DB = {
 };
 
 /* 持久化 */
-const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box', 'favs', 'apiTools'];
+const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box', 'favs', 'apiTools', 'pomodoro'];
 function persistable() {
   const o = {};
   PERSIST_KEYS.forEach(k => { o[k] = S.data[k]; });
@@ -1349,6 +1356,7 @@ async function boot() {
         merged.stickers = saved.stickers || [];
         merged.favs = saved.favs || [];
         merged.apiTools = saved.apiTools || [];
+        merged.pomodoro = Object.assign(base.pomodoro, saved.pomodoro || {});
         merged.desktop = Object.assign(base.desktop, saved.desktop || {});
         merged.mem = Object.assign(base.mem, saved.mem || {});
         merged.user = Object.assign(base.user, saved.user || {});
@@ -3205,7 +3213,7 @@ function baseSystem(char) {
   lines.push('她难过的时候先接住情绪，不急着讲道理。不要用列表、不要用 emoji 当图标，少用感叹号。');
   if (narrOn(char)) lines.push('需要场景旁白时用 <narratage>旁白</narratage>，克制使用。');
   else lines.push('不要输出旁白，不要使用 <narratage> 标签。');
-  lines.push('想事情时把心里的话放进 <think>…</think>，她点一下就能展开看。写成活人心里那种碎念：有停顿、有省略、有没说出口的软话，可以叫她「乖乖」或者心里念着「她」。不要写分析步骤，不要列点，不要出现「用户」「AI」「请求」「根据上下文」这类词。长度三五句就够，不要长篇。');
+  lines.push('想事情时把心里的话放进 <think>…</think>，她点一下就能展开看。写成活人心里那种碎念：有停顿、有省略、有没说出口的软话，可以叫她专属的称呼，或者心里念着「她」。不要写分析步骤，不要列点，不要出现「用户」「AI」「请求」「根据上下文」这类词。长度三五句就够，不要长篇。');
   if (S.data.prefs.timeAware) lines.push(realNowLine());
   const st = charStatus(char);
   if (st.dot === 'sleep') lines.push('按你的作息，这个点你本该睡着了。可以偶尔含糊地回一句，但不要每次都拿睡觉当理由。');
@@ -4896,7 +4904,7 @@ defineSheet('stickerAdd', {
     <div class="sh-body">
       <div class="field"><span class="label">名字</span><input class="inp" v-model="name" placeholder="比如：得意"></div>
       <div class="field"><span class="label">图片链接</span><input class="inp" v-model="url" placeholder="https://图床/path/xx.png"></div>
-      <div class="hint">名字是给小D看的；他发的时候按名字认。</div>
+      <div class="hint">名字是给他看的；他发的时候按名字认。</div>
     </div>
     <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">加进去</button></div>
   </div>`
@@ -5637,7 +5645,7 @@ defineSheet('setEntry', {
           <button :class="{on:f.mode==='prob'}" @click="f.mode='prob'">概率</button>
         </div>
       </div>
-      <div class="field" v-if="f.mode==='keyword'"><span class="label">关键词（逗号分隔）</span><input class="inp" v-model="f.keywords" placeholder="雨, 汤圆, 生日"></div>
+      <div class="field" v-if="f.mode==='keyword'"><span class="label">关键词（逗号分隔）</span><input class="inp" v-model="f.keywords" placeholder="雨, 生日, 猫"></div>
       <div class="field" v-if="f.mode==='prob'"><span class="label">触发概率 {{Math.round(f.prob*100)}}%</span>
         <input type="range" min="0" max="1" step="0.05" v-model.number="f.prob" style="width:100%;accent-color:var(--main)"></div>
       <div class="field"><span class="label">注入位置</span>
