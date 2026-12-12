@@ -1097,7 +1097,7 @@ function blankState() {
     windows: [],
     nodes: {},
     mem: { confirmed: [], candidates: [], quotes: [], summaries: [], archives: [], emotions: [] },
-    channels: { confirmed: true, archive: false, summary: true, recall: true, raw: true },
+    channels: { confirmed: true, archive: false, summary: true, recall: true, raw: true, cross: true },
     threshold: 50,
     wb: {
       tasks: [], cards: [], files: [],
@@ -3095,6 +3095,23 @@ function memorySection(char, win) {
   if (ch.archive) {
     const arcs = S.data.mem.archives.filter(a => a.charId === char.id).slice(0, 12);
     if (arcs.length) out.push('【记忆档案·目录】\n' + arcs.map(a => '- ' + a.title + (a.summary ? '：' + a.summary : '')).join('\n') + '\n（需要正文时用记忆检索工具，不要假装读过全文）');
+  }
+  if (ch.cross !== false) {
+    const others = S.data.windows
+      .filter(w => w.charId === char.id && !w.closed && (!win || w.id !== win.id))
+      .sort((a, b) => (b.activeAt || 0) - (a.activeAt || 0)).slice(0, 3);
+    const lines = [];
+    others.forEach(w => {
+      const path = pathOf(w).filter(n => n.role !== 'system' && n.role !== 'narr').slice(-6);
+      if (!path.length) return;
+      const txt = path.map(n => {
+        const v = (n.variants || [])[n.vi || 0] || {};
+        const t = (n.role === 'assistant' ? stripThink(v.text || '') : (v.text || '')).replace(/\s+/g, ' ').slice(0, 80);
+        return t ? ((n.role === 'assistant' ? '他：' : '她：') + t) : '';
+      }).filter(Boolean).join(' / ');
+      if (txt) lines.push('【' + (w.title || '另一扇窗') + ' · ' + fmtRel(w.activeAt) + '】' + txt);
+    });
+    if (lines.length) out.push('【别的窗里最近说过的·只是背景，别当成这扇窗里的对话，也不必复述】\n' + lines.join('\n'));
   }
   if (ch.emotions !== false) {
     const emo = S.data.mem.emotions.filter(m => m.charId === char.id).slice(-4);
@@ -5416,6 +5433,7 @@ const PageMemory = {
           <div class="channel-row"><div class="grow"><div class="tt">语义召回</div><div class="dd">历史原话线索，不当事实</div></div><c-switch :model-value="channels.recall" @update:model-value="toggleChannel('recall')"></c-switch></div>
           <div class="channel-row"><div class="grow"><div class="tt">情绪时间线</div><div class="dd">起伏与原因，只参考</div></div><c-switch :model-value="channels.emotions!==false" @update:model-value="setEmotionChannel"></c-switch></div>
           <div class="channel-row"><div class="grow"><div class="tt">原始尾部</div><div class="dd">最近 40 条原话，不改写</div></div><c-switch :model-value="channels.raw" @update:model-value="toggleChannel('raw')"></c-switch></div>
+          <div class="channel-row"><div class="grow"><div class="tt">跨窗记忆</div><div class="dd">别的窗里最近说过的话，当背景带入</div></div><c-switch :model-value="channels.cross!==false" @update:model-value="toggleChannel('cross')"></c-switch></div>
           <div class="row" style="margin-top:10px">
             <span class="tiny muted grow">自动总结阈值（条）</span>
             <input class="inp" type="number" :value="threshold" @change="setThreshold" style="width:76px;padding:6px 8px;text-align:center">
