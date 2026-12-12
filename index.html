@@ -563,6 +563,14 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
   animation:heartBeat 2.4s ease-in-out infinite}
 .ask-heart:active{transform:scale(.92)}
 @keyframes heartBeat{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.08)}}
+
+/* 语音条 */
+.voice-bubble{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card);
+  border-radius:16px 16px 16px 6px;padding:9px 13px;color:var(--text)}
+.voice-bubble.on{border-color:var(--main);color:var(--main)}
+.vb-wave{display:inline-flex;align-items:flex-end;gap:2px;height:16px}
+.vb-wave i{display:block;width:2.5px;border-radius:2px;background:currentColor;opacity:.55}
+.vb-dur{font-size:11px;color:var(--sub)}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -1719,6 +1727,15 @@ function openaiTools(char) {
       }
     });
   }
+  if (perm.voice !== false && voiceReady()) {
+    t.push({
+      type: 'function',
+      function: {
+        name: 'voice_send', description: '发一条语音条。把你此刻想说的话直接念出来，会比文字近一些。一次只发一条，话要短。',
+        parameters: { type: 'object', properties: { text: { type: 'string', description: '要念出来的话，二十字以内最好' } }, required: ['text'] }
+      }
+    });
+  }
   if (perm.sticker !== false && (S.data.stickers || []).length) {
     t.push({
       type: 'function',
@@ -1920,6 +1937,16 @@ async function runTool(name, args, ctx) {
     } else if (name === 'memory_archive_read') {
       const a = S.data.mem.archives.find(x => x.title === args.title || x.id === args.title);
       result = a ? ('档案「' + a.title + '」正文：\n' + (a.body || a.text || '').slice(0, 5000)) : ('没有这篇档案：' + args.title);
+    } else if (name === 'voice_send') {
+      const line = String(args.text || '').trim();
+      if (!line) throw new Error('要说的话不能空');
+      if (!voiceReady()) throw new Error('语音没配置好');
+      const blob = await ttsFetch(line);
+      const id = await putBlob(blob, 'voice');
+      if (!id) throw new Error('语音存不下来');
+      const dur = Math.max(2, Math.round(line.length * 0.22));
+      if (ctx.node) ctx.node.pendingVoice = { blobId: id, text: line, dur };
+      result = '发了一条语音：' + line;
     } else if (name === 'sticker_send') {
       const list = S.data.stickers || [];
       const st = list.find(x => x.name === args.name) || list.find(x => args.name && x.name.indexOf(args.name) >= 0) || list.find(x => args.name && args.name.indexOf(x.name) >= 0);
@@ -3452,7 +3479,7 @@ function newNode(win, parent, role, text, extra) {
     variants: [{
       id: uid('v'), text: text || '', at: now(),
       quote: extra.quote || null, attachments: extra.attachments || [],
-      sticker: extra.sticker || null
+      sticker: extra.sticker || null, voice: extra.voice || null
     }]
   };
   S.data.nodes[node.id] = node;
@@ -3630,6 +3657,11 @@ async function streamInto(node, win, char, cfg, opt) {
     committed = true;
     node.streaming = false;
     touch();
+    if (node.pendingVoice) {
+      const pv = node.pendingVoice;
+      delete node.pendingVoice;
+      newNode(win, node, 'assistant', '［语音］' + pv.text, { voice: pv });
+    }
     if (node.pendingSticker) {
       const st = (S.data.stickers || []).find(x => x.id === node.pendingSticker);
       delete node.pendingSticker;
@@ -3850,7 +3882,7 @@ const PageChatList = {
 /* ---------- 聊天室 ---------- */
 const ChatMsg = {
   props: { node: Object, char: Object, win: Object },
-  data() { return { openThink: !S.data.prefs.thinkCollapsed, pressTimer: null, moved: false }; },
+  data() { return { openThink: !S.data.prefs.thinkCollapsed, pressTimer: null, moved: false, playingVoice: false }; },
   computed: {
     user() { return S.data.user; },
     prefs() { return S.data.prefs; },
@@ -3879,6 +3911,10 @@ const ChatMsg = {
     stSrc(st) { return st && (st.kind === 'url' ? st.url : imgOf(st.blobId)); },
     openSticker(st) { const src = this.stSrc(st); if (src) S.viewer = src; },
     openFile(a) { if (a && a.blobId) openSheet('attachView', { blobId: a.blobId, name: a.name, type: a.type }); },
+    playV() {
+      const v = this.v.voice; if (!v) return;
+      playVoiceBlob(v.blobId, (on) => { this.playingVoice = on; });
+    },
     speak, stopSpeak, voiceReady,
     speakIt() {
       if (S.tts.playing === this.node.id) { stopSpeak(); return; }
@@ -3925,7 +3961,14 @@ const ChatMsg = {
     <div class="content">
       <div v-if="v.quote" class="quote-block">引用：{{v.quote.text}}</div>
       <div class="bubble-group">
-        <template v-if="v.sticker">
+        <template v-if="v.voice">
+          <button class="voice-bubble" :class="{'on':playingVoice}" @click.stop="playV">
+            <c-icon name="speaker" :size="14"/>
+            <span class="vb-wave"><i v-for="n in 9" :key="n" :style="'height:' + (5 + (n * 7 % 13)) + 'px'"></i></span>
+            <span class="vb-dur">{{v.voice.dur || 0}}″</span>
+          </button>
+        </template>
+        <template v-else-if="v.sticker">
           <img class="sticker-img" :src="stSrc(v.sticker)" alt="" @click="openSticker(v.sticker)">
         </template>
         <template v-else>
@@ -3950,7 +3993,7 @@ const ChatMsg = {
           </template>
         </div>
       </div>
-      <div v-if="!me && v.text && !v.sticker" class="row" style="gap:6px;margin:5px 0 0 2px">
+      <div v-if="!me && v.text && !v.sticker && !v.voice" class="row" style="gap:6px;margin:5px 0 0 2px">
         <button class="icon-btn ghost" style="width:26px;height:26px" @click.stop="speakIt"
           :aria-label="speaking ? '停下' : '念给我听'" :title="speaking ? '停下' : '念给我听'">
           <c-icon name="speaker" :size="14"/>
@@ -4091,6 +4134,7 @@ const PageChat = {
     toggleDrawer() { this.drawer = !this.drawer; },
     openStickers() { openSheet('stickerPick', { winId: this.winId }); },
     openFiles() { openSheet('filePick', { winId: this.winId }); },
+    openVoiceSend() { openSheet('voiceSend', { winId: this.winId, charId: this.charId }); },
     askReply() {
       const w = this.win;
       if (!w) return;
@@ -4205,6 +4249,7 @@ const PageChat = {
         <button class="di" @click="openModelPick();drawer=false"><c-icon name="layers" :size="16"/><span>临时换模型</span></button>
         <button class="di" @click="openRoom();drawer=false"><c-icon name="palette" :size="16"/><span>房间设置</span></button>
         <button class="di" @click="openDebug();drawer=false"><c-icon name="editBox" :size="16"/><span>提示词调试</span></button>
+        <button class="di" @click="openVoiceSend();drawer=false"><c-icon name="speaker" :size="16"/><span>发条语音</span></button>
         <button class="di" @click="shot();drawer=false"><c-icon name="camera" :size="16"/><span>导出长图</span></button>
       </div>
       <div class="tools">
@@ -4972,6 +5017,82 @@ function proactiveSweep() {
     scheduleReply(pick.w, { fast: true });
   } catch (e) { console.warn('主动消息', e); }
 }
+
+/* ---------- 语音条 ---------- */
+let voiceBubbleAudio = null;
+function playVoiceBlob(blobId, onState) {
+  const url = imgOf(blobId);
+  if (!url) { toast('这段语音丢了'); return; }
+  if (voiceBubbleAudio) { try { voiceBubbleAudio.pause(); } catch (e) { } voiceBubbleAudio = null; }
+  const a = new Audio(url);
+  voiceBubbleAudio = a;
+  const done = () => { if (onState) onState(false); if (voiceBubbleAudio === a) voiceBubbleAudio = null; };
+  a.onended = done; a.onerror = done;
+  if (onState) onState(true);
+  a.play().catch(() => { done(); toast('播放失败'); });
+}
+async function sendVoiceByHim(win, char, text) {
+  if (!voiceReady()) { toast('先去 设置 → 声音 里配好语音服务'); return false; }
+  if (!win) return false;
+  let line = String(text || '').trim();
+  if (!line) {
+    const cfg = modelFor(char);
+    if (!cfg) { toast('先在设置里配一个模型'); return false; }
+    try {
+      const talk = recentTalkText(char.id, 12);
+      const r = await callModel(cfg, {
+        system: '你是' + char.name + '。用一句话对她说点什么，念出来会发成语音条。二十字以内，口语，不要解释、不要标点堆叠、不要括号和引号。',
+        messages: [{ role: 'user', content: (talk ? '最近说过的话：\n' + talk + '\n\n' : '') + '说一句。' }]
+      });
+      line = String(r && r.text || '').replace(/[「」"“”]/g, '').trim().slice(0, 60);
+    } catch (e) { line = ''; }
+  }
+  if (!line) { toast('他没想出说什么'); return false; }
+  try {
+    toast('正在录…');
+    const blob = await ttsFetch(line);
+    const id = await putBlob(blob, 'voice');
+    if (!id) return false;
+    const last = lastNodeOfWindow(win);
+    newNode(win, last, 'assistant', '［语音］' + line, { voice: { blobId: id, text: line, dur: Math.max(2, Math.round(line.length * 0.22)) } });
+    touch();
+    return true;
+  } catch (e) { toast('录失败：' + e.message); return false; }
+}
+
+/* ---------- 让他发条语音 ---------- */
+defineSheet('voiceSend', {
+  props: { data: Object },
+  data() { return { text: '', busy: false }; },
+  computed: {
+    win() { return windowOf(this.data.winId); },
+    char() { return charById(this.data.charId) || mainChar(); }
+  },
+  methods: {
+    closeSheet, toast,
+    async go() {
+      if (this.busy) return;
+      if (!voiceReady()) { toast('先去 设置 → 声音 里配好 MiniMax'); return; }
+      this.busy = true;
+      const ok = await sendVoiceByHim(this.win, this.char, this.text.trim());
+      this.busy = false;
+      if (ok) closeSheet();
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="发条语音"></c-sheet-head>
+    <div class="sh-body">
+      <div class="field"><span class="label">想让他念什么（不填就让他自己想）</span>
+        <textarea class="ta" v-model="text" style="min-height:90px" placeholder="比如：早点睡，我在。"></textarea>
+      </div>
+      <div class="hint">会合成一条语音发在聊天气泡里，点一下就能听。</div>
+    </div>
+    <div class="sh-foot">
+      <button class="btn grow" @click="closeSheet">算了</button>
+      <button class="btn primary grow" @click="go" :disabled="busy">{{busy ? '正在录…' : '录一条'}}</button>
+    </div>
+  </div>`
+});
 /* ================= 他 / 设定集 ================= */
 function blankChar() {
   return {
