@@ -1132,7 +1132,7 @@ function blankState() {
       model: 'speech-02-hd', voiceId: '', speed: 1, vol: 1, pitch: 0, auto: false
     },
     prefs: {
-      narratage: false, thinkCollapsed: true, timeAware: false,
+      narratage: false, thinkCollapsed: true, timeAware: false, autoReply: false,
       delayMin: 3, delayMax: 10, fontSize: 15, bubble: 'lace',
       statusbar: true, showWidgets: true, saveTip: true
     },
@@ -3662,7 +3662,7 @@ function sendStickerMsg(win, st) {
   const last = lastNodeOfWindow(win);
   newNode(win, last, 'user', '［表情包：' + st.name + '］', { sticker: stickerRef(st) });
   touch();
-  scheduleReply(win);
+  if (S.data.prefs.autoReply) scheduleReply(win);
 }
 function sendChat(win, text, opts) {
   opts = opts || {};
@@ -3674,7 +3674,7 @@ function sendChat(win, text, opts) {
     attachments: opts.attachments || []
   });
   S.session.quote = null;
-  scheduleReply(win);
+  if (opts.reply !== false && S.data.prefs.autoReply) scheduleReply(win);
 }
 
 /* ---------- 提示词调试 ---------- */
@@ -3942,6 +3942,13 @@ const PageChat = {
     path() { return this.win ? pathOf(this.win) : []; },
     typing() { return this.win ? !!S.typingAt[this.win.id] : false; },
     status() { return charStatus(this.char); },
+    canReply() {
+      const w = this.win;
+      if (!w || S.typingAt[w.id]) return false;
+      const p = pathOf(w);
+      const last = p[p.length - 1];
+      return !!last && last.role !== 'assistant';
+    },
     quote() { return S.session.quote; },
     tempModelName() {
       const id = S.session.tempModel[this.winId]; const m = S.data.models.find(x => x.id === id);
@@ -4029,6 +4036,16 @@ const PageChat = {
     toggleDrawer() { this.drawer = !this.drawer; },
     openStickers() { openSheet('stickerPick', { winId: this.winId }); },
     openFiles() { openSheet('filePick', { winId: this.winId }); },
+    askReply() {
+      const w = this.win;
+      if (!w) return;
+      if (S.typingAt[w.id]) { toast('他正在写…'); return; }
+      const p = pathOf(w);
+      const last = p[p.length - 1];
+      if (!last) return;
+      if (last.role === 'assistant') { toast('最后一句是他说的'); return; }
+      scheduleReply(w);
+    },
     shot() { exportChatImage(this.win, this.char); },
     async attach() {
       const f = await pickFile('image/*,text/*,application/pdf,.doc,.docx,.md,.json');
@@ -4048,6 +4065,7 @@ const PageChat = {
       const role = this.narrMode ? 'narr' : 'user';
       this.draft = ''; this.pendingAtts = []; this.narrMode = false; this.drawer = false;
       sendChat(this.win, text.trim(), { role, attachments: atts, quote });
+      if (!S.data.prefs.autoReply && role === 'user') toast('发好了，点「让他回」他才会答');
       this.$nextTick(this.scrollBottom);
     },
     onInput(e) {
@@ -4141,7 +4159,10 @@ const PageChat = {
         <button v-if="!narrMode" class="icon-btn ghost" style="width:30px;height:30px" @click="openStickers" aria-label="表情包"><c-icon name="star" :size="17"/></button>
         <span v-else class="chip on" style="margin-left:2px">旁白模式</span>
         <button v-if="quote" class="chip on" @click="clearQuote" style="margin-left:2px">引用中 <c-icon name="close" :size="10"/></button>
-        <span style="margin-left:auto" class="tiny muted">{{charStatus(char).label}}</span>
+        <span style="margin-left:auto;display:flex;align-items:center;gap:6px">
+          <button v-if="canReply" class="btn small" @click="askReply">让他回</button>
+          <span class="tiny muted">{{charStatus(char).label}}</span>
+        </span>
       </div>
       <div v-if="quote" class="quote-bar">
         <c-icon name="quote" :size="13"/><span class="grow ellipsis">{{quote.text}}</span>
@@ -4731,7 +4752,7 @@ defineSheet('filePick', {
       if (!w) return;
       pushUserNode(w, '［文件：' + f.name + '］', { attachments: [{ blobId: f.blobId, name: f.name, type: f.type || '', size: f.size || 0 }] });
       closeSheet();
-      scheduleReply(w);
+      if (S.data.prefs.autoReply) scheduleReply(w);
     }
   },
   template: `<div>
@@ -6920,6 +6941,8 @@ const PageSettings = {
           <c-switch :model-value="prefs.thinkCollapsed" @update:model-value="v=>{prefs.thinkCollapsed=v;touch()}"></c-switch></div>
         <div class="channel-row"><div class="grow"><div class="tt">时间感知</div><div class="dd">把真实日期和时间给最近上下文</div></div>
           <c-switch :model-value="prefs.timeAware" @update:model-value="v=>{prefs.timeAware=v;touch()}"></c-switch></div>
+        <div class="channel-row"><div class="grow"><div class="tt">发完自动让他回</div><div class="dd">关掉时，要说的话发完，再点「让他回」</div></div>
+          <c-switch :model-value="prefs.autoReply" @update:model-value="v=>{prefs.autoReply=v;touch()}"></c-switch></div>
         <div class="channel-row"><div class="grow"><div class="tt">状态栏</div></div>
           <c-switch :model-value="prefs.statusbar" @update:model-value="v=>{prefs.statusbar=v;touch()}"></c-switch></div>
         <div class="channel-row"><div class="grow"><div class="tt">桌面组件</div><div class="dd">关掉只看干净桌面</div></div>
