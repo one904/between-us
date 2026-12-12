@@ -2081,14 +2081,15 @@ async function ttsFetch(text) {
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (v.apiKey || '') },
     body: JSON.stringify(body)
   });
+  const raw = await r.text().catch(() => '');
   let j = null;
-  try { j = await r.json(); } catch (e) { }
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  if (!j) throw new Error('返回的不是 JSON');
+  try { j = JSON.parse(raw); } catch (e) { }
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + raw.slice(0, 160));
+  if (!j) throw new Error('返回的不是 JSON：' + raw.slice(0, 120));
   const br = j.base_resp || {};
-  if (br.status_code && br.status_code !== 0) throw new Error(br.status_msg || ('错误码 ' + br.status_code));
+  if (br.status_code && br.status_code !== 0) throw new Error((br.status_msg || '错误码 ' + br.status_code) + '（' + br.status_code + '）');
   const hex = j.data && j.data.audio;
-  if (!hex) throw new Error('接口没有返回音频');
+  if (!hex) throw new Error('接口没有返回音频：' + raw.slice(0, 120));
   return new Blob([hexToBytes(hex)], { type: 'audio/mpeg' });
 }
 async function speak(text, id) {
@@ -2100,7 +2101,7 @@ async function speak(text, id) {
   try {
     let blob = ttsCache.get(key);
     if (!blob) {
-      S.tts.busy = true;
+      S.tts.busy = true; S.tts.err = '';
       blob = await ttsFetch(text);
       if (ttsCache.size > 40) ttsCache.delete(ttsCache.keys().next().value);
       ttsCache.set(key, blob);
@@ -2116,7 +2117,8 @@ async function speak(text, id) {
     await ttsAudio.play();
   } catch (e) {
     S.tts.busy = false; S.tts.playing = '';
-    toast('念不出来：' + (e.message || '网络错误'));
+    S.tts.err = String(e.message || '网络错误');
+    toast('念不出来：' + (e.message || '网络错误'), 4000);
   }
 }
 function stopSpeak() {
@@ -7035,6 +7037,7 @@ const PageSettings = {
     models() { return S.data.models; },
     prefs() { return S.data.prefs; },
     voice() { return S.data.voice || (S.data.voice = {}); },
+    ttsErr() { return S.tts && S.tts.err; },
     voiceOk() { return voiceReady(); },
     me() { return S.data.user; },
     mainName() { const c = mainChar(); return c ? c.name : ''; },
@@ -7067,6 +7070,7 @@ const PageSettings = {
     bytes, touch, toast, openSheet, askConfirm, exportAll, importAll, gcBlobs, calcUsage, fmtRel, daysTogether,
     speak, stopSpeak, voiceReady,
     voiceTest() { speak('在呢，我听见你了。慢慢说。', 'test'); },
+    saveVoice() { touch(); toast('存好了'); },
     setTab(t) { this.tab = t; if (t === 'data') this.loadUsage(); },
     async loadUsage() { await calcUsage(); this.usageReady = true; },
     saveMe() {
@@ -7195,11 +7199,14 @@ const PageSettings = {
         <div class="field"><span class="label">GroupId（有些账号必填）</span>
           <input class="inp" v-model="voice.groupId" @change="touch" placeholder="不带会报 401 的话就填上"></div>
         <div class="field"><span class="label">模型</span>
-          <div class="seg">
+          <div class="seg" style="overflow-x:auto">
+            <button :class="{on:voice.model==='speech-2.8-hd'}" @click="voice.model='speech-2.8-hd';touch()">2.8 hd</button>
+            <button :class="{on:voice.model==='speech-2.8-turbo'}" @click="voice.model='speech-2.8-turbo';touch()">2.8 turbo</button>
             <button :class="{on:voice.model==='speech-02-hd'}" @click="voice.model='speech-02-hd';touch()">02 hd</button>
             <button :class="{on:voice.model==='speech-02-turbo'}" @click="voice.model='speech-02-turbo';touch()">02 turbo</button>
-            <button :class="{on:voice.model==='speech-2.8-hd'}" @click="voice.model='speech-2.8-hd';touch()">2.8 hd</button>
-          </div></div>
+          </div>
+          <input class="inp" v-model="voice.model" @change="touch" style="margin-top:8px" placeholder="或者直接填模型名，比如 speech-2.6-hd">
+        </div>
         <div class="field"><span class="label">音色 ID</span>
           <input class="inp" v-model="voice.voiceId" @change="touch" placeholder="系统音色或复刻音色的 voice_id"></div>
         <div class="field"><span class="label">语速 {{voice.speed}}</span>
@@ -7211,9 +7218,14 @@ const PageSettings = {
         <div class="channel-row"><div class="grow"><div class="tt">回复完自动念</div><div class="dd">会多等一次合成的时间</div></div>
           <c-switch :model-value="voice.auto" @update:model-value="v=>{voice.auto=v;touch()}"></c-switch></div>
         <div class="row" style="margin-top:12px;gap:8px">
-          <button class="btn small" @click="voiceTest">试听一句</button>
+          <button class="btn small" @click="saveVoice">保存</button>
+          <button class="btn small ghost" @click="voiceTest">试听一句</button>
           <button class="btn small ghost" @click="stopSpeak">停下</button>
           <span class="tiny muted grow">{{voiceOk ? '配置齐了' : '还缺密钥或音色'}}</span>
+        </div>
+        <div v-if="ttsErr" class="notice" style="margin-top:10px;border-color:var(--bad)">
+          <c-icon name="info" :size="15" style="margin-top:2px"/>
+          <span style="word-break:break-word">失败了：{{ttsErr}}<br>多半是密钥、GroupId 或模型名不对；400 一般是模型名，401 是密钥，429 是额度。</span>
         </div>
         <div class="notice" style="margin-top:12px"><c-icon name="lock" :size="15" style="margin-top:2px"/>
           <span>密钥只在这台手机上。请求由浏览器直接发往 MiniMax，官方接口允许跨域，不用中转服务器。</span></div>
