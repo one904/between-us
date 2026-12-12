@@ -1894,11 +1894,33 @@ function claudeTools(char) {
   }));
 }
 
+function isThinkingApi(cfg) {
+  const b = String((cfg && cfg.baseUrl) || ''), m = String((cfg && cfg.model) || '');
+  return /deepseek|reasoner|thinking/i.test(b) || /deepseek|reasoner/i.test(m);
+}
 async function callOpenAI(cfg, messages, tools, onDelta, signal) {
   const url = normBase(cfg) + '/chat/completions';
+  // 思考模式的模型要求把 reasoning_content 原样传回去，否则 400
+  let msgs = messages;
+  if (isThinkingApi(cfg)) {
+    msgs = messages.map(m => {
+      if (m.role !== 'assistant') return m;
+      let content = m.content, rc = m.reasoning_content || m._rc || '';
+      if (typeof content === 'string') {
+        const t = content.match(/<think>([\s\S]*?)<\/think>/i);
+        if (t) { if (!rc) rc = t[1].trim(); content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim(); }
+      }
+      const out = Object.assign({}, m, { content });
+      delete out._rc;
+      if (rc) out.reasoning_content = rc;
+      return out;
+    });
+  } else {
+    msgs = messages.map(m => { const o = Object.assign({}, m); delete o._rc; return o; });
+  }
   const body = {
     model: cfg.model || 'gpt-4o-mini',
-    messages, temperature: Number(cfg.temp == null ? 0.9 : cfg.temp),
+    messages: msgs, temperature: Number(cfg.temp == null ? 0.9 : cfg.temp),
     max_tokens: Number(cfg.maxTokens || 1024), stream: true
   };
   if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
@@ -3517,7 +3539,13 @@ async function buildHistory(win, char, cfg, cutNodeId) {
     const role = n.role === 'assistant' ? 'assistant' : 'user';
     const content = await nodeApiContent(n, cfg, char);
     if (typeof content === 'string' && !content.trim()) continue;
-    msgs.push({ role, content });
+    const msg = { role, content };
+    if (role === 'assistant') {
+      const raw = String(((n.variants || [])[n.vi || 0] || {}).text || '');
+      const th = raw.match(/<think>([\s\S]*?)<\/think>/i);
+      if (th && th[1].trim()) msg._rc = th[1].trim();
+    }
+    msgs.push(msg);
   }
   if (S.data.channels.raw === false) {
     const users = msgs.filter(m => m.role === 'user');
@@ -3830,7 +3858,7 @@ async function streamInto(node, win, char, cfg, opt) {
       } else {
         nextMsgs = messages.concat([
           {
-            role: 'assistant', content: full || null,
+            role: 'assistant', content: full || null, _rc: think || '',
             tool_calls: calls.map((c, i) => ({ id: results[i].id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } }))
           },
           ...results.map(r => ({ role: 'tool', tool_call_id: r.id, content: r.result }))
