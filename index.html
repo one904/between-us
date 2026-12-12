@@ -554,6 +554,8 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .file-pre{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);
   font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto;
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+.html-frame{width:100%;height:56vh;border:0;border-radius:14px;background:#fff;display:block}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -3398,6 +3400,21 @@ function newNode(win, parent, role, text, extra) {
   touch();
   return S.data.nodes[node.id];
 }
+function delSingleNode(nodeId) {
+  const node = S.data.nodes[nodeId];
+  if (!node) return;
+  const win = windowOf(node.windowId);
+  const parent = node.parentId ? S.data.nodes[node.parentId] : null;
+  const pv = parent ? ((parent.variants[parent.vi || 0] || {}).id || '') : '';
+  const kids = nodeChildrenByWin(node.windowId, node.id);
+  kids.forEach(k => { k.parentId = parent ? parent.id : null; k.parentVariantId = pv; });
+  delete S.data.nodes[nodeId];
+  if (win && (win.leafId === nodeId || !S.data.nodes[win.leafId])) {
+    if (kids.length) win.leafId = deepestLeaf(kids[kids.length - 1]).id;
+    else win.leafId = parent ? parent.id : '';
+  }
+  touch();
+}
 function delNodeTree(nodeId) {
   const stack = [nodeId]; const ids = [];
   while (stack.length) {
@@ -4315,8 +4332,14 @@ defineSheet('msgMenu', {
     },
     copy() { navigator.clipboard.writeText(textOfNode(this.node)).then(() => { toast('已复制'); closeSheet(); }).catch(() => toast('复制失败')); },
     edit() { openSheet('msgEdit', { nodeId: this.data.nodeId, winId: this.data.winId }); },
+    async delOne() {
+      const ok = await askConfirm({ title: '只删这一条？', text: '后面的消息会接回上一句，不会跟着消失。', ok: '删这条', danger: true });
+      if (!ok) return;
+      delSingleNode(this.data.nodeId);
+      closeSheet(); toast('已经删掉这一条');
+    },
     async del() {
-      const ok = await askConfirm({ title: '删掉这条？', text: '它后面的回复会一起删掉，聊天记录不可撤销。', ok: '删掉', danger: true });
+      const ok = await askConfirm({ title: '删这条和它后面所有？', text: '它后面的回复会一起删掉，聊天记录不可撤销。', ok: '全删', danger: true });
       if (!ok) return;
       const win = this.win, node = this.node;
       if (!win || !node) return;
@@ -4351,7 +4374,8 @@ defineSheet('msgMenu', {
         <button class="btn block" @click="edit">编辑</button>
         <button class="btn block" v-if="isAssistant" @click="again">重说 / 重新生成</button>
         <button class="btn block" v-if="isAssistant" @click="keepVoice">存成语音</button>
-        <button class="btn block" @click="del" style="color:var(--bad)">删除</button>
+        <button class="btn block" @click="delOne" style="color:var(--bad)">只删这一条</button>
+        <button class="btn block" @click="del" style="color:var(--bad)">删这条和后面的</button>
       </div>
     </div>
   </div>`
@@ -4736,10 +4760,12 @@ defineSheet('filePick', {
 
 defineSheet('attachView', {
   props: { data: Object },
-  data() { return { text: '', loading: true, isText: false }; },
+  data() { return { text: '', loading: true, isText: false, mode: 'preview' }; },
   computed: {
     src() { return imgOf(this.data.blobId); },
-    isImage() { return /^image\//.test(this.data.type || ''); }
+    isImage() { return /^image\//.test(this.data.type || ''); },
+    isHtml() { return /\.html?$/i.test(this.data.name || ''); },
+    showPreview() { return this.isHtml && this.mode === 'preview'; }
   },
   async mounted() {
     try {
@@ -4768,12 +4794,14 @@ defineSheet('attachView', {
     <div class="sh-body">
       <img v-if="isImage" :src="src" alt="" style="max-width:100%;border-radius:12px">
       <div v-else-if="loading" class="hint">正在打开…</div>
+      <iframe v-else-if="showPreview" :srcdoc="text" sandbox="allow-scripts" class="html-frame"></iframe>
       <pre v-else-if="isText" class="file-pre">{{text}}</pre>
       <div v-else class="empty"><div>这个文件没法直接看。</div><div class="hint">可以下载下来用别的应用打开。</div></div>
     </div>
     <div class="sh-foot">
       <button class="btn grow ghost" @click="closeSheet">关掉</button>
-      <button v-if="isText" class="btn grow ghost" @click="copy">复制</button>
+      <button v-if="isHtml" class="btn grow ghost" @click="mode = mode === 'preview' ? 'source' : 'preview'">{{mode === 'preview' ? '看源码' : '看效果'}}</button>
+      <button v-if="isText && !showPreview" class="btn grow ghost" @click="copy">复制</button>
       <button class="btn primary grow" @click="download">下载</button>
     </div>
   </div>`
@@ -6042,11 +6070,24 @@ defineSheet('pdfView', {
 
 defineSheet('fileView', {
   props: { data: Object },
+  data() { return { mode: 'preview' }; },
+  computed: {
+    isHtml() { return /\.html?$/i.test(this.data.name || ''); },
+    showPreview() { return this.isHtml && this.mode === 'preview'; }
+  },
   methods: { closeSheet },
   template: `<div>
-    <c-sheet-head :title="data.name" sub="文本预览"></c-sheet-head>
-    <div class="sh-body"><pre style="white-space:pre-wrap;font-size:12px;line-height:1.7;margin:0;font-family:var(--sans)">{{data.text}}</pre></div>
-    <div class="sh-foot"><button class="btn primary grow" @click="closeSheet">合上</button></div>
+    <c-sheet-head :title="data.name" :sub="isHtml ? '网页' : '文本预览'"></c-sheet-head>
+    <div class="sh-body">
+      <template v-if="showPreview">
+        <iframe :srcdoc="data.text" sandbox="allow-scripts" class="html-frame"></iframe>
+      </template>
+      <pre v-else style="white-space:pre-wrap;font-size:12px;line-height:1.7;margin:0;font-family:var(--sans)">{{data.text}}</pre>
+    </div>
+    <div class="sh-foot">
+      <button v-if="isHtml" class="btn grow ghost" @click="mode = mode === 'preview' ? 'source' : 'preview'">{{mode === 'preview' ? '看源码' : '看效果'}}</button>
+      <button class="btn primary grow" @click="closeSheet">合上</button>
+    </div>
   </div>`
 });
 
