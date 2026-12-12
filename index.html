@@ -609,6 +609,17 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .music-play{width:52px;height:52px;border-radius:50%;border:0;background:var(--text);color:#fff;
   display:flex;align-items:center;justify-content:center;padding:0}
 .music-play:active{transform:scale(.96)}
+
+/* 听歌房间 */
+.music-page .page-body{overflow:hidden}
+.lyric-box{flex:1;min-height:90px;overflow-y:auto;padding:8px 4px;text-align:center}
+.lrc-line{font-family:var(--serif);font-size:13px;line-height:2;color:var(--sub);opacity:.55;transition:all .3s}
+.lrc-line.lrc-on{font-size:15px;color:var(--text);opacity:1;transform:scale(1.02)}
+.cloud-chat{flex:none;max-height:24vh;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:6px;padding:4px 2px}
+.cc-row{display:flex}
+.cc-row.me{justify-content:flex-end}
+.cc-bubble{max-width:82%;padding:7px 11px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:12.5px;line-height:1.6;white-space:pre-wrap}
+.cc-row.me .cc-bubble{background:var(--text);color:#fff;border-color:transparent}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -2499,24 +2510,33 @@ function focusStreak() {
 
 /* ================= 一起听歌 ================= */
 function parseSongLink(input) {
-  let s = String(input || '').trim();
+  let raw = String(input || '').trim();
+  if (!raw) return null;
   let custom = '';
-  const named = s.match(/^(.{1,40}?)\s+(https?:\/\/\S+)$/);
-  if (named) { custom = named[1].trim(); s = named[2].trim(); }
-  if (!s) return null;
+  const t = raw.match(/《(.+?)》/);
+  if (t) custom = t[1].trim();
+  const um = raw.match(/https?:\/\/[^\s]+/);
+  let s = um ? um[0] : raw;
+  if (!custom) {
+    const namedUrl = s.match(/^(.{1,40}?)\s+(https?:\/\/\S+)$/);
+    if (namedUrl) { custom = namedUrl[1].trim(); s = namedUrl[2].trim(); }
+    const namedId = s.match(/^(.{1,40}?)\s+(\d{5,})$/);
+    if (namedId) { custom = namedId[1].trim(); s = namedId[2].trim(); }
+  }
+  if (/163cn\.tv|y\.music\.163\.com/i.test(s)) {
+    return { provider: 'short', url: s, title: custom || '网易云短链', artist: '', needResolve: true };
+  }
   const m = s.match(/[?&]id=(\d+)/) || s.match(/song\/(\d+)/) || s.match(/^(\d{5,})$/);
   if (m) {
     return {
-      provider: 'netease',
-      songId: m[1],
+      provider: 'netease', songId: m[1],
       url: 'https://music.163.com/song/media/outer/url?id=' + m[1] + '.mp3',
-      title: custom || ('网易云 ' + m[1]),
-      artist: ''
+      title: custom || ('网易云 ' + m[1]), artist: ''
     };
   }
   if (/^https?:\/\/.+\.(mp3|m4a|aac|ogg|flac|wav)(\?.*)?$/i.test(s)) {
     const name = decodeURIComponent(s.split('?')[0].split('/').pop() || '一首歌');
-    return { provider: 'direct', url: s, title: name.replace(/\.[a-z0-9]+$/i, ''), artist: '' };
+    return { provider: 'direct', url: s, title: custom || name.replace(/\.[a-z0-9]+$/i, ''), artist: '' };
   }
   return null;
 }
@@ -8649,119 +8669,261 @@ const PageFocus = {
 };
 
 /* ---------- 一起听歌 ---------- */
+function lrcParse(txt) {
+  const out = [];
+  String(txt || '').split('\n').forEach(line => {
+    const l = line.trim();
+    if (!l) return;
+    const m = l.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+    if (m && (m[3] || '').trim()) out.push({ t: Number(m[1]) * 60 + Number(m[2]), text: m[3].trim() });
+  });
+  return out;
+}
+function lyricLines(txt) {
+  return String(txt || '').split('\n').map(x => x.trim()).filter(Boolean);
+}
+
 const PageMusic = {
-  data() { return { link: '', playing: false, pos: 0, dur: 0, busy: false, note: '' }; },
+  data() { return { link: '', playing: false, pos: 0, dur: 0, busy: false, draft: '', tick: 0, sendBusy: false }; },
   computed: {
     c() { return mainChar(); },
     list() { return (S.data.cloud && S.data.cloud.list) || []; },
-    cur() { const c0 = S.data.cloud || {}; return this.list[c0.index] || null; }
+    cur() { const c0 = S.data.cloud || {}; return this.list[c0.index] || null; },
+    lrc() { return this.cur && this.cur.lyrics ? lrcParse(this.cur.lyrics) : []; },
+    plain() { return this.cur && this.cur.lyrics ? lyricLines(this.cur.lyrics) : []; },
+    lyricIdx() {
+      if (!this.lrc.length) return -1;
+      let idx = -1;
+      for (let i = 0; i < this.lrc.length; i++) { if (this.pos >= this.lrc[i].t - 0.3) idx = i; else break; }
+      return idx;
+    },
+    chat() { return (S.data.cloud && S.data.cloud.chat) || []; }
   },
-  mounted() { this._t = setInterval(this.sync, 600); },
-  beforeUnmount() { clearInterval(this._t); this.audio && this.audio.pause(); },
+  mounted() { this._t = setInterval(() => { this.tick++; this.sync(); }, 500); },
+  beforeUnmount() { clearInterval(this._t); if (this.audio) this.audio.pause(); },
   methods: {
-    touch, toast, fmtRel, nav,
+    touch, toast, fmtRel, nav, openSheet,
     sync() {
       if (!this.audio) return;
       this.playing = !this.audio.paused;
       this.pos = this.audio.currentTime || 0;
       this.dur = this.audio.duration || 0;
+      if (this.lrc.length) this.$nextTick(this.scrollLyric);
     },
-    add() {
-      const s = parseSongLink(this.link);
-      if (!s) { toast('认不出来，贴网易云分享链接或直链 mp3'); return; }
-      S.data.cloud.list.unshift(s);
-      S.data.cloud.index = 0;
-      this.link = '';
-      touch(); toast('加进歌单了');
+    scrollLyric() {
+      const el = this.$refs.lyr; if (!el) return;
+      const act = el.querySelector('.lrc-on');
+      if (act) el.scrollTop = act.offsetTop - el.clientHeight / 2 + act.clientHeight / 2;
     },
-    play(i) {
-      const c = S.data.cloud;
-      c.index = i;
-      touch();
-      this.$nextTick(this.load);
-    },
+    play(i) { S.data.cloud.index = i; touch(); this.$nextTick(this.load); },
     load() {
       const song = this.cur;
       if (!song) return;
-      if (this.audio) { this.audio.pause(); }
+      if (this.audio) this.audio.pause();
       const a = new Audio(song.url);
       this.audio = a;
       a.onended = () => { this.playing = false; this.next(); };
       a.onerror = () => { toast('这首放不出来，可能是版权或者链接失效'); this.playing = false; };
-      a.play().then(() => { this.playing = true; this.remark(); }).catch(() => { toast('放不出来，换一首试试'); });
+      a.play().then(() => { this.playing = true; this.remark(); }).catch(() => toast('放不出来，换一首试试'));
     },
     toggle() {
       if (!this.audio) { if (this.cur) this.load(); else toast('先加一首'); return; }
       if (this.audio.paused) this.audio.play().catch(() => { }); else this.audio.pause();
       this.sync();
     },
-    next() {
-      const c = S.data.cloud;
-      if (!this.list.length) return;
-      this.play((c.index + 1) % this.list.length);
-    },
+    next() { if (!this.list.length) return; this.play(((S.data.cloud.index || 0) + 1) % this.list.length); },
     del(i) {
       S.data.cloud.list.splice(i, 1);
       if (S.data.cloud.index >= S.data.cloud.list.length) S.data.cloud.index = 0;
       touch();
     },
+    lyricCount(s) { return String((s && s.lyrics) || '').split('\n').filter(Boolean).length; },
+    async add() {
+      const s = parseSongLink(this.link);
+      if (!s) { toast('认不出来。可以贴：网易云分享链接、歌曲ID、mp3 直链，或者「歌名 歌曲ID」'); return; }
+      if (s.needResolve) {
+        try {
+          const r = await fetch(s.url, { redirect: 'follow' });
+          const final = (r && r.url) || '';
+          const m = final.match(/[?&]id=(\d+)/);
+          if (!m) throw new Error('没有 id');
+          s.provider = 'netease'; s.songId = m[1];
+          s.url = 'https://music.163.com/song/media/outer/url?id=' + m[1] + '.mp3';
+          delete s.needResolve;
+        } catch (e) {
+          openSheet('shortLinkHelp', { url: s.url, title: s.title });
+          return;
+        }
+      }
+      S.data.cloud.list.unshift(s);
+      S.data.cloud.index = 0;
+      this.link = '';
+      touch(); toast('加进歌单了');
+    },
+    editLyrics() { if (!this.cur) { toast('先选一首'); return; } openSheet('lyricsEdit', { url: this.cur.url }); },
     async remark() {
       const song = this.cur, c = this.c;
       if (!song || !c) return;
-      if (S.data.cloud.said && S.data.cloud.said[song.url]) return;
       S.data.cloud.said = S.data.cloud.said || {};
+      if (S.data.cloud.said[song.url]) return;
       S.data.cloud.said[song.url] = 1;
       const cfg = modelFor(c);
       if (!cfg) return;
       this.busy = true;
       try {
         const r = await callModel(cfg, {
-          system: '你是' + c.name + '。你们在同时听一首歌，歌名「' + (song.title || '') + '」。说一句很短的话，二十字以内，像在旁边一起听，不要评论歌词，不要装懂音乐。',
+          system: '你是' + c.name + '。你们在同时听一首歌，歌名「' + (song.title || '') + '」。说一句很短的话，二十字以内，像在旁边一起听。不要评论歌词，不要装懂音乐。',
           messages: [{ role: 'user', content: '放起来了。' }]
         });
         const t = String(r && r.text || '').replace(/[「」"“”]/g, '').trim().slice(0, 60);
-        if (t) { this.note = t; touch(); }
+        if (t) { this.push('him', t); touch(); }
       } catch (e) { } finally { this.busy = false; }
     },
+    push(role, text) {
+      S.data.cloud.chat = (S.data.cloud.chat || []).concat([{ role, text, at: now() }]).slice(-40);
+    },
+    async send() {
+      const text = this.draft.trim();
+      if (!text || this.sendBusy) return;
+      this.draft = '';
+      this.push('me', text); touch();
+      const c = this.c, song = this.cur;
+      const cfg = c ? modelFor(c) : null;
+      if (!cfg) { this.push('him', '（还没配模型）'); touch(); return; }
+      this.sendBusy = true;
+      try {
+        const line = this.lrc[this.lyricIdx] ? this.lrc[this.lyricIdx].text : '';
+        const recent = this.chat.slice(-6).map(m => (m.role === 'me' ? '她：' : '你：') + m.text).join('\n');
+        const r = await callModel(cfg, {
+          system: '你们在同时听《' + (song ? song.title : '一首歌') + '》，一边听一边随口聊。'
+            + (line ? '现在放到这句：' + line + '。' : '')
+            + '你是' + c.name + '，回复一到两句，口语，短，不提歌词分析，不装懂音乐，不总结。',
+          messages: [{ role: 'user', content: '最近的话：\n' + recent }]
+        });
+        const t = String(r && r.text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim().slice(0, 240);
+        if (t) this.push('him', t);
+      } catch (e) { this.push('him', '（没接上：' + (e.message || '网络错误') + '）'); }
+      this.sendBusy = false;
+      touch(); this.$nextTick(this.scrollChat);
+    },
+    scrollChat() { const el = this.$refs.chatbox; if (el) el.scrollTop = el.scrollHeight; },
+    fmtClock(t) { const d = new Date(t || Date.now()); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); },
     mmss(v) { const s = Math.round(v || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
   },
-  template: `<div class="page">
-    <c-page-head title="一起听歌" sub="贴链接就能放"></c-page-head>
-    <div class="page-body">
-      <div class="card pad" style="text-align:center;padding:18px 16px">
-        <div class="serif" style="font-size:15px">{{cur ? cur.title : '还没有歌'}}</div>
-        <div class="tiny muted" style="margin-top:3px">{{cur && cur.artist ? cur.artist : (cur ? cur.provider === 'netease' ? '网易云' : '直链' : '贴一个链接进来')}}</div>
-        <div class="row" style="justify-content:center;gap:18px;align-items:center;margin-top:14px">
-          <button class="icon-btn ghost" @click="next" aria-label="下一首"><c-icon name="back" :size="16" style="transform:rotate(180deg)"/></button>
-          <button class="music-play" @click="toggle" :aria-label="playing ? '暂停' : '播放'">
-            <c-icon :name="playing ? 'pause' : 'play'" :size="20"/>
-          </button>
-          <button class="icon-btn ghost" @click="next" aria-label="下一首"><c-icon name="arrowR" :size="16"/></button>
+  template: `<div class="page music-page">
+    <c-page-head title="一起听歌" :sub="cur ? cur.title : '贴链接就能放'"></c-page-head>
+    <div class="page-body" style="display:flex;flex-direction:column;min-height:0">
+      <div class="row" style="gap:10px;align-items:center;margin-bottom:6px">
+        <button class="music-play" style="width:44px;height:44px" @click="toggle" :aria-label="playing ? '暂停' : '播放'">
+          <c-icon :name="playing ? 'pause' : 'play'" :size="18"/>
+        </button>
+        <div class="grow" style="min-width:0">
+          <div class="ellipsis" style="font-size:13px">{{cur ? cur.title : '还没有歌'}}</div>
+          <div class="focus-bar" style="margin-top:6px;max-width:none"><i :style="'width:' + (dur ? pos / dur * 100 : 0) + '%'"></i></div>
+          <div class="row" style="justify-content:space-between;margin-top:3px"><span class="tiny muted">{{mmss(pos)}}</span><span class="tiny muted">{{mmss(dur)}}</span></div>
         </div>
-        <div class="focus-bar" style="margin-top:14px"><i :style="'width:' + (dur ? pos / dur * 100 : 0) + '%'"></i></div>
-        <div class="row" style="justify-content:space-between;margin-top:5px"><span class="tiny muted">{{mmss(pos)}}</span><span class="tiny muted">{{mmss(dur)}}</span></div>
-        <div v-if="note" class="tiny" style="margin-top:10px;color:var(--main)">{{note}}</div>
+        <button class="icon-btn ghost" @click="next" aria-label="下一首"><c-icon name="arrowR" :size="16"/></button>
+        <button class="icon-btn ghost" @click="editLyrics" aria-label="贴歌词"><c-icon name="editBox" :size="16"/></button>
       </div>
 
-      <div class="row" style="gap:8px;margin:14px 0">
-        <input class="inp grow" v-model="link" placeholder="网易云分享链接 / 歌曲ID / mp3 直链">
+      <div ref="lyr" class="lyric-box">
+        <template v-if="lrc.length">
+          <div v-for="(l,i) in lrc" :key="i" class="lrc-line" :class="{'lrc-on': i === lyricIdx}">{{l.text}}</div>
+        </template>
+        <template v-else-if="plain.length">
+          <div v-for="(l,i) in plain" :key="i" class="lrc-line">{{l}}</div>
+        </template>
+        <div v-else class="hint" style="text-align:center;padding-top:20px">还没有歌词。点右上角的笔，把歌词贴进来（带时间轴的 LRC 会跟着滚）。</div>
+      </div>
+
+      <div ref="chatbox" class="cloud-chat">
+        <div v-if="!chat.length" class="hint" style="text-align:center">边听边聊，说一句他会接。</div>
+        <div v-for="(m,i) in chat" :key="i" class="cc-row" :class="m.role">
+          <div class="cc-bubble">{{m.text}}</div>
+        </div>
+      </div>
+
+      <div class="row" style="gap:8px;margin-top:6px;flex:none">
+        <input class="inp grow" v-model="draft" @keyup.enter="send" placeholder="就着这首歌说点什么…">
+        <button class="btn small" @click="send" :disabled="sendBusy">{{sendBusy ? '…' : '说'}}</button>
+      </div>
+
+      <div class="row" style="gap:8px;margin-top:12px;flex:none">
+        <input class="inp grow" v-model="link" placeholder="贴链接：网易云分享 / 歌曲ID / mp3 直链">
         <button class="btn small" @click="add">加进</button>
       </div>
 
-      <div v-if="!list.length" class="hint">网易云的分享链接里带 id 就行。有些歌要会员，网易这边会直接放不出来，换一首就好。</div>
-      <div v-for="(s,i) in list" :key="i" class="mem-item">
-        <div class="grow" style="min-width:0" @click="play(i)">
-          <div class="txt ellipsis">{{s.title}}</div>
-          <div class="row" style="gap:6px;margin-top:3px">
-            <span class="tag">{{s.provider === 'netease' ? '网易云' : '直链'}}</span>
-            <span class="src">{{s.songId || ''}}</span>
+      <div style="margin-top:10px;flex:none">
+        <div v-for="(s,i) in list" :key="i" class="mem-item" style="padding:8px 0">
+          <div class="grow" style="min-width:0" @click="play(i)">
+            <div class="txt ellipsis" style="font-size:12.5px">{{s.title}}</div>
+            <div class="row" style="gap:6px;margin-top:2px">
+              <span class="tag">{{s.provider === 'netease' ? '网易云' : '直链'}}</span>
+              <span class="src" v-if="s.lyrics">{{lyricCount(s)}} 行歌词</span>
+            </div>
           </div>
+          <button class="icon-btn ghost" style="width:26px;height:26px" @click="del(i)" aria-label="移除"><c-icon name="close" :size="13"/></button>
         </div>
-        <button class="icon-btn ghost" style="width:28px;height:28px" @click="del(i)" aria-label="移除"><c-icon name="close" :size="14"/></button>
       </div>
     </div>
   </div>`
 };
+
+defineSheet('lyricsEdit', {
+  props: { data: Object },
+  data() { return { text: '' }; },
+  computed: { song() { return ((S.data.cloud || {}).list || []).find(x => x.url === this.data.url); } },
+  mounted() { if (this.song) this.text = this.song.lyrics || ''; },
+  methods: {
+    closeSheet, touch, toast,
+    save() {
+      if (!this.song) { closeSheet(); return; }
+      this.song.lyrics = this.text;
+      const c = S.data.cloud; c.chat = [];
+      touch(); closeSheet(); toast(this.text.trim() ? '歌词贴好了' : '清掉了');
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="歌词"></c-sheet-head>
+    <div class="sh-body">
+      <div class="hint" style="margin-bottom:8px">直接贴整段也行；如果每行前面带 [00:12.34] 这种时间，就会跟着唱到哪儿滚到哪儿。</div>
+      <textarea class="ta" v-model="text" style="min-height:200px;font-size:12px" placeholder="每行一句，前面可以带 [00:12.34] 这样的时间"></textarea>
+    </div>
+    <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">存好</button></div>
+  </div>`
+});
+
+/* ---------- 短链接帮忙 ---------- */
+defineSheet('shortLinkHelp', {
+  props: { data: Object },
+  data() { return { id: '' }; },
+  methods: {
+    closeSheet, touch, toast,
+    open() { window.open(this.data.url, '_blank'); },
+    save() {
+      const m = String(this.id).match(/(\d{5,})/);
+      if (!m) { toast('把地址里 id= 后面那串数字贴进来'); return; }
+      S.data.cloud.list.unshift({
+        provider: 'netease', songId: m[1],
+        url: 'https://music.163.com/song/media/outer/url?id=' + m[1] + '.mp3',
+        title: this.data.title && this.data.title !== '网易云短链' ? this.data.title : ('网易云 ' + m[1]),
+        artist: ''
+      });
+      S.data.cloud.index = 0;
+      touch(); closeSheet(); toast('加进歌单了');
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="还差一步"></c-sheet-head>
+    <div class="sh-body">
+      <div class="hint" style="margin-bottom:12px">网易云的短链接，浏览器里读不出歌曲编号。点下面的按钮打开它，地址里会有 <b>id=1234567</b> 这样一串数字，把那串数字复制回来。</div>
+      <button class="btn block" @click="open">去网易云打开这首</button>
+      <div class="field" style="margin-top:14px"><span class="label">歌曲 ID</span>
+        <input class="inp" v-model="id" placeholder="比如 1987654321"></div>
+    </div>
+    <div class="sh-foot"><button class="btn grow" @click="closeSheet">算了</button><button class="btn primary grow" @click="save">加进去</button></div>
+  </div>`
+});
 /* ================= 根组件 ================= */
 const PAGE_MAP = {
   desktop: PageDesktop,
