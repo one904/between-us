@@ -1144,6 +1144,7 @@ function blankState() {
     box: {},
     stickers: [],
     favs: [],
+    apiTools: [],
     models: [],
     voice: {
       on: false, baseUrl: 'https://api.minimax.io', apiKey: '', groupId: '',
@@ -1254,7 +1255,7 @@ const DB = {
 };
 
 /* 持久化 */
-const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box', 'favs'];
+const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box', 'favs', 'apiTools'];
 function persistable() {
   const o = {};
   PERSIST_KEYS.forEach(k => { o[k] = S.data[k]; });
@@ -1347,6 +1348,7 @@ async function boot() {
         merged.box = saved.box || {};
         merged.stickers = saved.stickers || [];
         merged.favs = saved.favs || [];
+        merged.apiTools = saved.apiTools || [];
         merged.desktop = Object.assign(base.desktop, saved.desktop || {});
         merged.mem = Object.assign(base.mem, saved.mem || {});
         merged.user = Object.assign(base.user, saved.user || {});
@@ -1740,6 +1742,20 @@ function openaiTools(char) {
       }
     });
   }
+  (S.data.apiTools || []).filter(x => x.enabled !== false).forEach(tool => {
+    t.push({
+      type: 'function',
+      function: {
+        name: 'custom_' + tool.id,
+        description: (tool.desc || tool.name || '自定义工具') + '（把要交给它的内容放进 input。）',
+        parameters: {
+          type: 'object',
+          properties: { input: { type: 'string', description: '交给这个工具的内容，一句话或一段 JSON 都行' } },
+          required: ['input']
+        }
+      }
+    });
+  });
   if (perm.sticker !== false && (S.data.stickers || []).length) {
     t.push({
       type: 'function',
@@ -1941,6 +1957,31 @@ async function runTool(name, args, ctx) {
     } else if (name === 'memory_archive_read') {
       const a = S.data.mem.archives.find(x => x.title === args.title || x.id === args.title);
       result = a ? ('档案「' + a.title + '」正文：\n' + (a.body || a.text || '').slice(0, 5000)) : ('没有这篇档案：' + args.title);
+    } else if (name.indexOf('custom_') === 0) {
+      const tool = (S.data.apiTools || []).find(t => ('custom_' + t.id) === name);
+      if (!tool) throw new Error('没有这个自定义工具');
+      const ctrl2 = new AbortController();
+      const timer = setTimeout(() => ctrl2.abort(), 25000);
+      try {
+        const resp = await fetch(tool.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tool: tool.name, input: args.input == null ? '' : args.input, args,
+            char: ctx.char ? { id: ctx.char.id, name: ctx.char.name } : null,
+            window: ctx.win ? { id: ctx.win.id, title: ctx.win.title } : null,
+            at: now()
+          }),
+          signal: ctrl2.signal
+        });
+        const txt = await resp.text();
+        if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + txt.slice(0, 160));
+        let out = txt;
+        try { const j = JSON.parse(txt); out = (j && (j.result != null ? String(j.result) : JSON.stringify(j))); } catch (e) { }
+        result = String(out || '').slice(0, 3000);
+      } catch (e) {
+        result = '工具失败：' + (e.name === 'AbortError' ? '超时' : (e.message || '请求失败')) + '（跨域或地址不对时会这样）';
+      } finally { clearTimeout(timer); }
     } else if (name === 'voice_send') {
       const line = String(args.text || '').trim();
       if (!line) throw new Error('要说的话不能空');
@@ -7180,6 +7221,7 @@ const PageSettings = {
     models() { return S.data.models; },
     prefs() { return S.data.prefs; },
     voice() { return S.data.voice || (S.data.voice = {}); },
+    apiTools() { return S.data.apiTools || []; },
     ttsErr() { return S.tts && S.tts.err; },
     voiceOk() { return voiceReady(); },
     me() { return S.data.user; },
@@ -7213,6 +7255,15 @@ const PageSettings = {
     bytes, touch, toast, openSheet, askConfirm, exportAll, importAll, gcBlobs, calcUsage, fmtRel, daysTogether,
     speak, stopSpeak, voiceReady,
     voiceTest() { speak('在呢，我听见你了。慢慢说。', 'test'); },
+    addApiTool() { openSheet('apiToolEdit', { isNew: true }); },
+    editApiTool(t) { openSheet('apiToolEdit', { id: t.id }); },
+    toggleApiTool(t) { t.enabled = t.enabled === false; touch(); toast(t.enabled === false ? '关掉了' : '打开了'); },
+    async delApiTool(t) {
+      const ok = await askConfirm({ title: '删掉这个工具？', text: t.name, ok: '删掉', danger: true });
+      if (!ok) return;
+      S.data.apiTools = S.data.apiTools.filter(x => x.id !== t.id);
+      touch();
+    },
     saveVoice() { touch(); toast('存好了'); },
     setTab(t) { this.tab = t; if (t === 'data') this.loadUsage(); },
     async loadUsage() { await calcUsage(); this.usageReady = true; },
@@ -7268,6 +7319,7 @@ const PageSettings = {
         <button :class="{on:tab==='models'}" @click="setTab('models')">模型</button>
         <button :class="{on:tab==='chat'}" @click="setTab('chat')">聊天</button>
         <button :class="{on:tab==='voice'}" @click="setTab('voice')">声音</button>
+        <button :class="{on:tab==='tools'}" @click="setTab('tools')">工具</button>
         <button :class="{on:tab==='me'}" @click="setTab('me')">我</button>
         <button :class="{on:tab==='data'}" @click="setTab('data')">数据</button>
         <button :class="{on:tab==='about'}" @click="setTab('about')">关于</button>
@@ -7372,6 +7424,32 @@ const PageSettings = {
         </div>
         <div class="notice" style="margin-top:12px"><c-icon name="lock" :size="15" style="margin-top:2px"/>
           <span>密钥只在这台手机上。请求由浏览器直接发往 MiniMax，官方接口允许跨域，不用中转服务器。</span></div>
+      </template>
+
+      <template v-if="tab==='tools'">
+        <div class="row" style="margin-bottom:10px">
+          <span class="hint grow">他自己写不了的功能，可以挂一个地址给他。</span>
+          <button class="btn small" @click="addApiTool"><c-icon name="plus" :size="13"/>添加</button>
+        </div>
+        <div v-if="!apiTools.length" class="empty">
+          <div>还没有自定义工具。</div>
+          <div class="hint">填一个地址，他会把要说的话 POST 过去，对方返回的就是结果。</div>
+        </div>
+        <div v-for="t in apiTools" :key="t.id" class="model-item">
+          <div class="mt">
+            <span>{{t.name}}</span>
+            <span class="tag" :class="{confirm:t.enabled!==false}">{{t.enabled !== false ? '开着' : '关着'}}</span>
+          </div>
+          <div class="tiny muted" style="margin-top:3px;word-break:break-all">{{t.url}}</div>
+          <div class="tiny muted" v-if="t.desc" style="margin-top:2px">{{t.desc}}</div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn small" @click="editApiTool(t)">编辑</button>
+            <button class="btn small" @click="toggleApiTool(t)">{{t.enabled !== false ? '关掉' : '打开'}}</button>
+            <button class="btn small ghost" @click="delApiTool(t)">删除</button>
+          </div>
+        </div>
+        <div class="notice" style="margin-top:12px"><c-icon name="info" :size="15" style="margin-top:2px"/>
+          <span>请求由浏览器直接发出去，对方服务器要允许跨域。传过去的是他这一轮的参数、你的角色名和窗口标题。</span></div>
       </template>
 
       <template v-if="tab==='data'">
@@ -8059,6 +8137,58 @@ defineSheet('capsuleNew', {
       <button class="btn grow" @click="closeSheet">算了</button>
       <button class="btn primary grow" @click="generate" :disabled="busy">{{busy ? '他正在写…' : '封起来'}}</button>
     </div>
+  </div>`
+});
+
+/* ---------- 自定义工具 ---------- */
+defineSheet('apiToolEdit', {
+  props: { data: Object },
+  data() { return { name: '', desc: '', url: '', testOut: '', testing: false }; },
+  mounted() {
+    if (!this.data.isNew) {
+      const t = (S.data.apiTools || []).find(x => x.id === this.data.id);
+      if (t) { this.name = t.name; this.desc = t.desc || ''; this.url = t.url; }
+    }
+  },
+  methods: {
+    closeSheet, touch, toast,
+    save() {
+      const name = this.name.trim(), url = this.url.trim();
+      if (!name) { toast('给它起个名'); return; }
+      if (!/^https?:\/\//i.test(url)) { toast('地址要以 http 开头'); return; }
+      if (this.data.isNew) {
+        S.data.apiTools.push({ id: uid('at'), name, desc: this.desc.trim(), url, enabled: true, at: now() });
+      } else {
+        const t = S.data.apiTools.find(x => x.id === this.data.id);
+        if (t) Object.assign(t, { name, desc: this.desc.trim(), url });
+      }
+      touch(); closeSheet(); toast('存好了');
+    },
+    async test() {
+      const url = this.url.trim();
+      if (!/^https?:\/\//i.test(url)) { toast('先填地址'); return; }
+      this.testing = true;
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: this.name || 'test', input: '这是一次测试', args: { input: '这是一次测试' } }) });
+        const txt = await r.text();
+        this.testOut = 'HTTP ' + r.status + '\n' + txt.slice(0, 400);
+      } catch (e) {
+        this.testOut = '请求失败：' + (e.message || '') + '\n多半是对方没开跨域，或者地址不对。';
+      }
+      this.testing = false;
+    }
+  },
+  template: `<div>
+    <c-sheet-head :title="data.isNew ? '添加工具' : '编辑工具'"></c-sheet-head>
+    <div class="sh-body">
+      <div class="field"><span class="label">名字</span><input class="inp" v-model="name" placeholder="比如：查天气"></div>
+      <div class="field"><span class="label">描述（他会读到这句）</span><input class="inp" v-model="desc" placeholder="什么时候该用它"></div>
+      <div class="field"><span class="label">地址</span><input class="inp" v-model="url" placeholder="https://你的桥接/api"></div>
+      <div class="row" style="margin-top:8px"><button class="btn small" @click="test" :disabled="testing">{{testing ? '请求中…' : '试一下'}}</button></div>
+      <pre v-if="testOut" class="file-pre" style="margin-top:10px">{{testOut}}</pre>
+      <div class="hint" style="margin-top:10px">他会以 POST 发 JSON：{tool, input, args, char, window}。</div>
+    </div>
+    <div class="sh-foot"><button class="btn grow" @click="closeSheet">取消</button><button class="btn primary grow" @click="save">保存</button></div>
   </div>`
 });
 /* ================= 根组件 ================= */
