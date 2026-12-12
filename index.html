@@ -1143,6 +1143,7 @@ function blankState() {
     diaries: [],
     box: {},
     stickers: [],
+    favs: [],
     models: [],
     voice: {
       on: false, baseUrl: 'https://api.minimax.io', apiKey: '', groupId: '',
@@ -1253,7 +1254,7 @@ const DB = {
 };
 
 /* 持久化 */
-const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box'];
+const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box', 'favs'];
 function persistable() {
   const o = {};
   PERSIST_KEYS.forEach(k => { o[k] = S.data[k]; });
@@ -1345,6 +1346,7 @@ async function boot() {
         merged.diaries = saved.diaries || [];
         merged.box = saved.box || {};
         merged.stickers = saved.stickers || [];
+        merged.favs = saved.favs || [];
         merged.desktop = Object.assign(base.desktop, saved.desktop || {});
         merged.mem = Object.assign(base.mem, saved.mem || {});
         merged.user = Object.assign(base.user, saved.user || {});
@@ -4136,6 +4138,7 @@ const PageChat = {
     tabCancel() { clearTimeout(this.tabTimer); },
     newWindow() { openSheet('newWindow', { charId: this.charId }); },
     openWindows() { openSheet('windowList', { charId: this.charId, winId: this.winId }); },
+    openFavs() { openSheet('favList', {}); },
     more() { openSheet('chatMore', { winId: this.winId, charId: this.charId }); },
     toggleDrawer() { this.drawer = !this.drawer; },
     openStickers() { openSheet('stickerPick', { winId: this.winId }); },
@@ -4221,12 +4224,12 @@ const PageChat = {
         </div>
       </div>
       <div class="chat-tabs">
+        <button class="chat-tab on" @click="openWindows" :title="'切换窗口（' + allWindows.length + '）'">
+          <span class="ellipsis" style="max-width:150px">{{win ? win.title : '…'}}</span>
+          <c-icon name="chevD" :size="12"/>
+        </button>
         <button class="chat-tab add" @click="openWindows" aria-label="所有窗口" :title="'所有窗口（' + allWindows.length + '）'">
           <c-icon name="layers" :size="14"/><span v-if="allWindows.length>1" class="tiny" style="margin-left:2px">{{allWindows.length}}</span>
-        </button>
-        <button v-for="w in windows" :key="w.id" class="chat-tab" :class="{on:w.id===winId}"
-          @click="openTab(w)" @pointerdown="tabDown($event,w)" @pointerup="tabCancel" @pointerleave="tabCancel">
-          <span>{{w.title}}</span>
         </button>
         <button class="chat-tab add" @click="newWindow" aria-label="新窗口"><c-icon name="plus" :size="14"/></button>
       </div>
@@ -4259,6 +4262,7 @@ const PageChat = {
         <button class="di" @click="openRoom();drawer=false"><c-icon name="palette" :size="16"/><span>房间设置</span></button>
         <button class="di" @click="openDebug();drawer=false"><c-icon name="editBox" :size="16"/><span>提示词调试</span></button>
         <button class="di" @click="openVoiceSend();drawer=false"><c-icon name="speaker" :size="16"/><span>发条语音</span></button>
+        <button class="di" @click="openFavs();drawer=false"><c-icon name="star" :size="16"/><span>收藏</span></button>
         <button class="di" @click="shot();drawer=false"><c-icon name="camera" :size="16"/><span>导出长图</span></button>
       </div>
       <div class="tools">
@@ -4481,6 +4485,20 @@ defineSheet('msgMenu', {
       win.leafId = parent ? deepestLeaf(parent).id : '';
       touch(); closeSheet(); toast('已经删掉');
     },
+    fav() {
+      const n = this.node;
+      if (!n) return;
+      if ((S.data.favs || []).some(x => x.nodeId === n.id)) { toast('已经收过了'); closeSheet(); return; }
+      const v = n.variants[n.vi || 0] || {};
+      const win = this.win;
+      const text = v.voice ? (v.voice.text || '') : stripThink(v.text || '');
+      S.data.favs.unshift({
+        id: uid('fv'), charId: win ? win.charId : '', winId: n.windowId, nodeId: n.id,
+        at: now(), title: win ? win.title : '', kind: v.voice ? 'voice' : 'text',
+        text: text.slice(0, 400), voice: v.voice || null, role: n.role
+      });
+      touch(); closeSheet(); toast('收进收藏了');
+    },
     keepVoice() {
       const t = stripThink(textOfNode(this.node) || '');
       closeSheet();
@@ -4505,6 +4523,7 @@ defineSheet('msgMenu', {
         <button class="btn block" @click="edit">编辑</button>
         <button class="btn block" v-if="isAssistant" @click="again">重说 / 重新生成</button>
         <button class="btn block" v-if="isAssistant" @click="keepVoice">存成语音</button>
+        <button class="btn block" @click="fav">收藏这条</button>
         <button class="btn block" @click="delOne" style="color:var(--bad)">只删这一条</button>
         <button class="btn block" @click="del" style="color:var(--bad)">删这条和后面的</button>
       </div>
@@ -5166,6 +5185,47 @@ defineSheet('windowList', {
         <button v-if="w.closed" class="btn small ghost" @click="openAndGo(w)">打开</button>
         <button v-else class="btn small ghost" @click="toggle(w)">收起</button>
         <button class="icon-btn ghost" style="width:28px;height:28px" @click="del(w)" aria-label="删除"><c-icon name="close" :size="14"/></button>
+      </div>
+    </div>
+    <div class="sh-foot"><button class="btn primary grow" @click="closeSheet">收好</button></div>
+  </div>`
+});
+
+/* ---------- 收藏 ---------- */
+defineSheet('favList', {
+  props: { data: Object },
+  computed: { list() { return S.data.favs || []; } },
+  methods: {
+    closeSheet, toast, touch, fmtRel, nav, openSheet,
+    play(f) { if (f.voice) playVoiceBlob(f.voice.blobId); },
+    go(f) {
+      const w = S.data.windows.find(x => x.id === f.winId);
+      if (!w) { toast('那扇窗不在了'); return; }
+      closeSheet(); nav('chat', { charId: w.charId, winId: w.id });
+    },
+    del(f) {
+      S.data.favs = S.data.favs.filter(x => x.id !== f.id);
+      touch(); toast('拿掉了');
+    }
+  },
+  template: `<div>
+    <c-sheet-head title="收藏"></c-sheet-head>
+    <div class="sh-body">
+      <div v-if="!list.length" class="empty">
+        <div>还没收过什么。</div>
+        <div class="hint">长按任意一条消息，选「收藏这条」。</div>
+      </div>
+      <div v-for="f in list" :key="f.id" class="mem-item">
+        <button v-if="f.kind==='voice'" class="icon-btn round" style="flex:none" @click="play(f)" aria-label="播放"><c-icon name="speaker" :size="16"/></button>
+        <div class="grow" style="min-width:0" @click="go(f)">
+          <div class="txt" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">{{f.text || '（空）'}}</div>
+          <div class="row wrap" style="gap:6px;margin-top:4px">
+            <span class="tag">{{f.kind==='voice' ? '语音' : (f.role==='user' ? '你' : '他')}}</span>
+            <span class="src">{{f.title}}</span>
+            <span class="src">{{fmtRel(f.at)}}</span>
+          </div>
+        </div>
+        <button class="icon-btn ghost" style="width:28px;height:28px" @click="del(f)" aria-label="取消收藏"><c-icon name="close" :size="14"/></button>
       </div>
     </div>
     <div class="sh-foot"><button class="btn primary grow" @click="closeSheet">收好</button></div>
@@ -6523,6 +6583,7 @@ const PageLife = {
       return '还有 ' + Math.min.apply(null, cs.map(capsuleDays)) + ' 天';
     },
     voiceCount() { return (S.data.voices || []).length; },
+    favCount() { return (S.data.favs || []).length; },
     diaryHint() {
       const c = this.primary; if (!c) return '空的';
       return diaryOf(c.id, dayKey(new Date())) ? '今天写了' : '今天还没写';
@@ -6557,6 +6618,7 @@ const PageLife = {
     openCapsules() { openSheet('capsuleList', {}); },
     openDiary() { openSheet('diaryBox', {}); },
     openBox() { openSheet('moodBox', {}); },
+    openFavs() { openSheet('favList', {}); },
     openVoices() { openSheet('voiceBox', {}); },
     replay() {
       const r = memoryReplay();
@@ -6610,6 +6672,11 @@ const PageLife = {
           <c-icon name="star" :size="18" :sw="1.3"/>
           <div class="tiny" style="margin-top:4px">心情盲盒</div>
           <div class="tiny muted">{{boxHint}}</div>
+        </div>
+        <div class="card pad grow" style="padding:10px 8px;text-align:center;cursor:pointer" @click="openFavs">
+          <c-icon name="heart" :size="18" :sw="1.3"/>
+          <div class="tiny" style="margin-top:4px">收藏</div>
+          <div class="tiny muted">{{favCount ? favCount + ' 条' : '空的'}}</div>
         </div>
       </div>
 
