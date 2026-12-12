@@ -1507,7 +1507,19 @@ function parseRich(text) {
   }
   if (last < rest.length) segs.push({ type: 'text', text: rest.slice(last) });
   if (!segs.length) segs.push({ type: 'text', text: rest });
-  return segs;
+  // 相邻的思维链合成一条，别叠成一串小折条
+  const merged = [];
+  segs.forEach(sg => {
+    const last = merged[merged.length - 1];
+    if (sg.type === 'think' && last && last.type === 'think') {
+      last.text = (last.text ? last.text + '\n' : '') + sg.text;
+    } else if (sg.type === 'text' && !sg.text.trim() && !last) {
+      // 开头的空段丢掉
+    } else {
+      merged.push(sg);
+    }
+  });
+  return merged.length ? merged : segs;
 }
 function splitBubbles(text) { return String(text || '').split(/\n{2,}/).map(s => s.trim()).filter(s => s.length); }
 function stripThink(text) {
@@ -1806,11 +1818,21 @@ async function callOpenAI(cfg, messages, tools, onDelta, signal) {
       if (d.content) { text += d.content; onDelta && onDelta(text, d.content, reasoning); }
       if (d.tool_calls) {
         d.tool_calls.forEach(tc => {
-          const i = tc.index || 0;
+          const i = (typeof tc.index === 'number') ? tc.index : 0;
           if (!toolCalls[i]) toolCalls[i] = { id: '', name: '', args: '' };
           if (tc.id) toolCalls[i].id = tc.id;
-          if (tc.function && tc.function.name) toolCalls[i].name += tc.function.name;
-          if (tc.function && tc.function.arguments) toolCalls[i].args += tc.function.arguments;
+          const fn = tc.function || {};
+          if (fn.name) {
+            // 有的网关每次发全名，有的只发一次，别拼成 file_writefile_write
+            if (!toolCalls[i].name.endsWith(fn.name)) toolCalls[i].name += fn.name;
+          }
+          if (fn.arguments != null) {
+            const frag = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments);
+            const cur = toolCalls[i].args || '';
+            // 增量式是一段段拼；也有网关每次回全量 JSON，那种要覆盖
+            if (frag.trim().charAt(0) === '{' && cur.trim().charAt(0) === '{') toolCalls[i].args = frag;
+            else toolCalls[i].args = cur + frag;
+          }
         });
       }
     }
@@ -1914,7 +1936,7 @@ async function runTool(name, args, ctx) {
       result = fs.length ? ('工作台文件：\n' + fs.join('\n')) : '工作台里还没有文件。';
     } else if (name === 'file_write') {
       const nm = String(args.name || '').trim();
-      if (!nm) throw new Error('文件名不能空');
+      if (!nm) throw new Error('缺少参数 name 和 content。重新调用 file_write，把文件名和完整内容一起传进来，不能留空。');
       const text = String(args.content == null ? '' : args.content);
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const id = await putBlob(blob, 'file');
@@ -3500,7 +3522,7 @@ async function streamInto(node, win, char, cfg, opt) {
       const results = [];
       for (const tc of calls) {
         let args = {};
-        try { args = JSON.parse(tc.args || '{}'); } catch (e) { args = {}; }
+        try { args = JSON.parse(tc.args || '{}'); } catch (e) { args = { _参数没解析出来: String(tc.args || '').slice(0, 300) }; }
         const rr = await runTool(tc.name, args, { char, win, node });
         results.push({ id: tc.id || uid('call'), name: tc.name, result: rr.result });
       }
