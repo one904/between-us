@@ -1234,7 +1234,7 @@ const DB = {
 };
 
 /* 持久化 */
-const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead'];
+const PERSIST_KEYS = ['v', 'createdAt', 'setupDone', 'startDate', 'user', 'chars', 'windows', 'nodes', 'mem', 'channels', 'threshold', 'wb', 'feed', 'evidence', 'desktop', 'theme', 'dress', 'models', 'prefs', 'settingsEntries', 'promptOrder', 'polaroidImg', 'postcard', 'music', 'notesRead', 'voice', 'stickers', 'capsules', 'voices', 'diaries', 'box'];
 function persistable() {
   const o = {};
   PERSIST_KEYS.forEach(k => { o[k] = S.data[k]; });
