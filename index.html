@@ -604,6 +604,11 @@ body[data-theme="deepsea"] .sheet-mask{background:rgba(0,0,0,.5)}
 .focus-time{font-family:var(--serif);font-size:52px;letter-spacing:.04em;line-height:1.15;margin:8px 0 10px}
 .focus-bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden;margin:0 auto;max-width:220px}
 .focus-bar i{display:block;height:100%;background:var(--main);transition:width .4s}
+
+/* 一起听歌 */
+.music-play{width:52px;height:52px;border-radius:50%;border:0;background:var(--text);color:#fff;
+  display:flex;align-items:center;justify-content:center;padding:0}
+.music-play:active{transform:scale(.96)}
 /* ═══════════════════════════════════════════
    我们之间的爱 · 灰黑与玫瑰
    ═══════════════════════════════════════════ */
@@ -1178,6 +1183,8 @@ function blankState() {
     stickers: [],
     favs: [],
     apiTools: [],
+    focusStats: { totalMin: 0, days: {} },
+    cloud: { list: [], index: -1, said: {} },
     focus: { task: '', workMin: 25, breakMin: 5, endAt: 0, running: false, mode: 'work', round: 0, doing: '', lines: [] },
     models: [],
     voice: {
@@ -2462,6 +2469,56 @@ async function focusSay(char, kind) {
     const txt = String(r && r.text || '').trim().slice(0, 60);
     return txt ? { doing: '', line: txt } : null;
   } catch (e) { return null; }
+}
+
+/* ================= 专注累计 ================= */
+function focusAddMin(min) {
+  const st = S.data.focusStats = S.data.focusStats || { totalMin: 0, days: {} };
+  const k = dayKey(new Date());
+  st.totalMin = (st.totalMin || 0) + min;
+  st.days[k] = (st.days[k] || 0) + min;
+  touch();
+}
+function focusMonthMin() {
+  const st = S.data.focusStats || { days: {} };
+  const pre = dayKey(new Date()).slice(0, 7);
+  return Object.keys(st.days || {}).filter(k => k.slice(0, 7) === pre).reduce((n, k) => n + st.days[k], 0);
+}
+function focusStreak() {
+  const st = S.data.focusStats || { days: {} };
+  let n = 0;
+  const d = new Date();
+  for (let i = 0; i < 400; i++) {
+    const k = dayKey(d);
+    if (st.days && st.days[k]) n++;
+    else if (i > 0) break;
+    d.setDate(d.getDate() - 1);
+  }
+  return n;
+}
+
+/* ================= 一起听歌 ================= */
+function parseSongLink(input) {
+  let s = String(input || '').trim();
+  let custom = '';
+  const named = s.match(/^(.{1,40}?)\s+(https?:\/\/\S+)$/);
+  if (named) { custom = named[1].trim(); s = named[2].trim(); }
+  if (!s) return null;
+  const m = s.match(/[?&]id=(\d+)/) || s.match(/song\/(\d+)/) || s.match(/^(\d{5,})$/);
+  if (m) {
+    return {
+      provider: 'netease',
+      songId: m[1],
+      url: 'https://music.163.com/song/media/outer/url?id=' + m[1] + '.mp3',
+      title: custom || ('网易云 ' + m[1]),
+      artist: ''
+    };
+  }
+  if (/^https?:\/\/.+\.(mp3|m4a|aac|ogg|flac|wav)(\?.*)?$/i.test(s)) {
+    const name = decodeURIComponent(s.split('?')[0].split('/').pop() || '一首歌');
+    return { provider: 'direct', url: s, title: name.replace(/\.[a-z0-9]+$/i, ''), artist: '' };
+  }
+  return null;
 }
 /* ================= 基础组件 ================= */
 const SHEETS = {};
@@ -6873,6 +6930,7 @@ const PageLife = {
     },
     voiceCount() { return (S.data.voices || []).length; },
     favCount() { return (S.data.favs || []).length; },
+    musicHint() { const n = ((S.data.cloud || {}).list || []).length; return n ? (n + ' 首在歌单里') : '贴个链接就行'; },
     focusHint() {
       const f = S.data.focus || {};
       if (f.running) return '还剩 ' + Math.max(1, Math.ceil(focusRemain() / 60000)) + ' 分钟';
@@ -6914,6 +6972,7 @@ const PageLife = {
     openBox() { openSheet('moodBox', {}); },
     openFavs() { openSheet('favList', {}); },
     openFocus() { nav('focus'); },
+    openMusic() { nav('music'); },
     openVoices() { openSheet('voiceBox', {}); },
     replay() {
       const r = memoryReplay();
@@ -6978,6 +7037,11 @@ const PageLife = {
       <div class="card pad" style="margin:8px 0 4px;display:flex;align-items:center;gap:10px;cursor:pointer" @click="openFocus">
         <c-icon name="clock" :size="18" :sw="1.3"/>
         <div class="grow"><div style="font-size:13px">番茄钟</div><div class="tiny muted">{{focusHint}}</div></div>
+        <c-icon name="chevR" :size="15" class="muted"/>
+      </div>
+      <div class="card pad" style="margin:0 0 4px;display:flex;align-items:center;gap:10px;cursor:pointer" @click="openMusic">
+        <c-icon name="music" :size="18" :sw="1.3"/>
+        <div class="grow"><div style="font-size:13px">一起听歌</div><div class="tiny muted">{{musicHint}}</div></div>
         <c-icon name="chevR" :size="15" class="muted"/>
       </div>
 
@@ -8463,6 +8527,9 @@ const PageFocus = {
     ss() { return String(this.remain % 60).padStart(2, '0'); },
     total() { return (this.f.mode === 'break' ? this.f.breakMin : this.f.workMin) * 60; },
     pct() { return this.total ? Math.min(100, Math.max(0, 100 - this.remain / this.total * 100)) : 0; },
+    monthMin() { return focusMonthMin(); },
+    streak() { return focusStreak(); },
+    todayMin() { const st = S.data.focusStats || { days: {} }; return (st.days || {})[dayKey(new Date())] || 0; },
     lines() { return (this.f.lines || []).slice(-6); }
   },
   mounted() {
@@ -8513,6 +8580,7 @@ const PageFocus = {
       f.running = false;
       if (f.mode === 'work') {
         f.round = (f.round || 0) + 1;
+        focusAddMin(f.workMin);
         this.say('end');
         f.mode = 'break';
         f.endAt = now() + f.breakMin * 60000;
@@ -8544,6 +8612,11 @@ const PageFocus = {
         <div class="focus-time">{{mm}}:{{ss}}</div>
         <div class="focus-bar"><i :style="'width:' + pct + '%'"></i></div>
         <div class="tiny muted" style="margin-top:8px" v-if="f.doing">{{f.doing}}</div>
+        <div class="row" style="justify-content:center;gap:16px;margin-top:12px">
+          <span class="tiny muted">今天 {{todayMin}} 分</span>
+          <span class="tiny muted">本月 {{monthMin}} 分</span>
+          <span class="tiny muted">连续 {{streak}} 天</span>
+        </div>
       </div>
 
       <div class="field" style="margin-top:14px"><span class="label">这一轮做什么</span>
@@ -8574,6 +8647,121 @@ const PageFocus = {
     </div>
   </div>`
 };
+
+/* ---------- 一起听歌 ---------- */
+const PageMusic = {
+  data() { return { link: '', playing: false, pos: 0, dur: 0, busy: false, note: '' }; },
+  computed: {
+    c() { return mainChar(); },
+    list() { return (S.data.cloud && S.data.cloud.list) || []; },
+    cur() { const c0 = S.data.cloud || {}; return this.list[c0.index] || null; }
+  },
+  mounted() { this._t = setInterval(this.sync, 600); },
+  beforeUnmount() { clearInterval(this._t); this.audio && this.audio.pause(); },
+  methods: {
+    touch, toast, fmtRel, nav,
+    sync() {
+      if (!this.audio) return;
+      this.playing = !this.audio.paused;
+      this.pos = this.audio.currentTime || 0;
+      this.dur = this.audio.duration || 0;
+    },
+    add() {
+      const s = parseSongLink(this.link);
+      if (!s) { toast('认不出来，贴网易云分享链接或直链 mp3'); return; }
+      S.data.cloud.list.unshift(s);
+      S.data.cloud.index = 0;
+      this.link = '';
+      touch(); toast('加进歌单了');
+    },
+    play(i) {
+      const c = S.data.cloud;
+      c.index = i;
+      touch();
+      this.$nextTick(this.load);
+    },
+    load() {
+      const song = this.cur;
+      if (!song) return;
+      if (this.audio) { this.audio.pause(); }
+      const a = new Audio(song.url);
+      this.audio = a;
+      a.onended = () => { this.playing = false; this.next(); };
+      a.onerror = () => { toast('这首放不出来，可能是版权或者链接失效'); this.playing = false; };
+      a.play().then(() => { this.playing = true; this.remark(); }).catch(() => { toast('放不出来，换一首试试'); });
+    },
+    toggle() {
+      if (!this.audio) { if (this.cur) this.load(); else toast('先加一首'); return; }
+      if (this.audio.paused) this.audio.play().catch(() => { }); else this.audio.pause();
+      this.sync();
+    },
+    next() {
+      const c = S.data.cloud;
+      if (!this.list.length) return;
+      this.play((c.index + 1) % this.list.length);
+    },
+    del(i) {
+      S.data.cloud.list.splice(i, 1);
+      if (S.data.cloud.index >= S.data.cloud.list.length) S.data.cloud.index = 0;
+      touch();
+    },
+    async remark() {
+      const song = this.cur, c = this.c;
+      if (!song || !c) return;
+      if (S.data.cloud.said && S.data.cloud.said[song.url]) return;
+      S.data.cloud.said = S.data.cloud.said || {};
+      S.data.cloud.said[song.url] = 1;
+      const cfg = modelFor(c);
+      if (!cfg) return;
+      this.busy = true;
+      try {
+        const r = await callModel(cfg, {
+          system: '你是' + c.name + '。你们在同时听一首歌，歌名「' + (song.title || '') + '」。说一句很短的话，二十字以内，像在旁边一起听，不要评论歌词，不要装懂音乐。',
+          messages: [{ role: 'user', content: '放起来了。' }]
+        });
+        const t = String(r && r.text || '').replace(/[「」"“”]/g, '').trim().slice(0, 60);
+        if (t) { this.note = t; touch(); }
+      } catch (e) { } finally { this.busy = false; }
+    },
+    mmss(v) { const s = Math.round(v || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  },
+  template: `<div class="page">
+    <c-page-head title="一起听歌" sub="贴链接就能放"></c-page-head>
+    <div class="page-body">
+      <div class="card pad" style="text-align:center;padding:18px 16px">
+        <div class="serif" style="font-size:15px">{{cur ? cur.title : '还没有歌'}}</div>
+        <div class="tiny muted" style="margin-top:3px">{{cur && cur.artist ? cur.artist : (cur ? cur.provider === 'netease' ? '网易云' : '直链' : '贴一个链接进来')}}</div>
+        <div class="row" style="justify-content:center;gap:18px;align-items:center;margin-top:14px">
+          <button class="icon-btn ghost" @click="next" aria-label="下一首"><c-icon name="back" :size="16" style="transform:rotate(180deg)"/></button>
+          <button class="music-play" @click="toggle" :aria-label="playing ? '暂停' : '播放'">
+            <c-icon :name="playing ? 'pause' : 'play'" :size="20"/>
+          </button>
+          <button class="icon-btn ghost" @click="next" aria-label="下一首"><c-icon name="arrowR" :size="16"/></button>
+        </div>
+        <div class="focus-bar" style="margin-top:14px"><i :style="'width:' + (dur ? pos / dur * 100 : 0) + '%'"></i></div>
+        <div class="row" style="justify-content:space-between;margin-top:5px"><span class="tiny muted">{{mmss(pos)}}</span><span class="tiny muted">{{mmss(dur)}}</span></div>
+        <div v-if="note" class="tiny" style="margin-top:10px;color:var(--main)">{{note}}</div>
+      </div>
+
+      <div class="row" style="gap:8px;margin:14px 0">
+        <input class="inp grow" v-model="link" placeholder="网易云分享链接 / 歌曲ID / mp3 直链">
+        <button class="btn small" @click="add">加进</button>
+      </div>
+
+      <div v-if="!list.length" class="hint">网易云的分享链接里带 id 就行。有些歌要会员，网易这边会直接放不出来，换一首就好。</div>
+      <div v-for="(s,i) in list" :key="i" class="mem-item">
+        <div class="grow" style="min-width:0" @click="play(i)">
+          <div class="txt ellipsis">{{s.title}}</div>
+          <div class="row" style="gap:6px;margin-top:3px">
+            <span class="tag">{{s.provider === 'netease' ? '网易云' : '直链'}}</span>
+            <span class="src">{{s.songId || ''}}</span>
+          </div>
+        </div>
+        <button class="icon-btn ghost" style="width:28px;height:28px" @click="del(i)" aria-label="移除"><c-icon name="close" :size="14"/></button>
+      </div>
+    </div>
+  </div>`
+};
 /* ================= 根组件 ================= */
 const PAGE_MAP = {
   desktop: PageDesktop,
@@ -8592,7 +8780,8 @@ const PAGE_MAP = {
   debug: PageDebug,
   setup: PageSetup,
   search: PageSearch,
-  focus: PageFocus
+  focus: PageFocus,
+  music: PageMusic
 };
 
 const App = {
@@ -8716,6 +8905,7 @@ function mountApp() {
   app.component('page-setup', PageSetup);
   app.component('page-search', PageSearch);
   app.component('page-focus', PageFocus);
+  app.component('page-music', PageMusic);
   app.component('together-fab', TogetherFab);
   app.mount('#app');
   window.__XIAOSHOUJI = { S, DB, saveNow };
