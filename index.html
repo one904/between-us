@@ -1894,6 +1894,21 @@ function claudeTools(char) {
   }));
 }
 
+function isFullJson(str) {
+  const t = String(str || '').trim();
+  if (t.charAt(0) !== '{' || t.charAt(t.length - 1) !== '}') return false;
+  try { JSON.parse(t); return true; } catch (e) { return false; }
+}
+function parseToolArgs(str) {
+  const t = String(str || '').trim();
+  if (!t) return {};
+  try { return JSON.parse(t); } catch (e) { }
+  const i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if (i >= 0 && j > i) {
+    try { return JSON.parse(t.slice(i, j + 1)); } catch (e) { }
+  }
+  return null;
+}
 function isThinkingApi(cfg) {
   const b = String((cfg && cfg.baseUrl) || ''), m = String((cfg && cfg.model) || '');
   return /deepseek|reasoner|thinking/i.test(b) || /deepseek|reasoner/i.test(m);
@@ -1957,8 +1972,10 @@ async function callOpenAI(cfg, messages, tools, onDelta, signal) {
           if (fn.arguments != null) {
             const frag = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments);
             const cur = toolCalls[i].args || '';
-            // 增量式是一段段拼；也有网关每次回全量 JSON，那种要覆盖
-            if (frag.trim().charAt(0) === '{' && cur.trim().charAt(0) === '{') toolCalls[i].args = frag;
+            // 增量式是一段段拼；也有网关每次回全量 JSON，那种要覆盖。
+            // 判断依据是「这一整段自己就是一个完整 JSON」，不能只看首字是不是 { ——
+            // 文件内容里到处是 {，按首字覆盖会把前面拼好的全冲掉。
+            if (cur && isFullJson(frag)) toolCalls[i].args = frag;
             else toolCalls[i].args = cur + frag;
           }
         });
@@ -3845,7 +3862,8 @@ async function streamInto(node, win, char, cfg, opt) {
       const results = [];
       for (const tc of calls) {
         let args = {};
-        try { args = JSON.parse(tc.args || '{}'); } catch (e) { args = { _参数没解析出来: String(tc.args || '').slice(0, 300) }; }
+        const parsed = parseToolArgs(tc.args);
+        args = parsed || { _参数没解析出来: String(tc.args || '').slice(0, 300) };
         const rr = await runTool(tc.name, args, { char, win, node });
         results.push({ id: tc.id || uid('call'), name: tc.name, result: rr.result });
       }
